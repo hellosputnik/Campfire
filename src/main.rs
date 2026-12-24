@@ -1,6 +1,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod card_frame;
 mod compare;
+mod deck;
 mod filters;
 mod graph;
 mod hero;
@@ -92,6 +93,7 @@ fn checkpoint_count(n: usize) -> String {
 }
 
 struct State {
+    deck: deck::Preference,
     book: Book,
     names: names::Names,
     art: preview::Art,
@@ -119,6 +121,7 @@ struct State {
 impl Default for State {
     fn default() -> Self {
         Self {
+            deck: Default::default(),
             book: Book::default(),
             names: names::Names::default(),
             art: Default::default(),
@@ -149,7 +152,7 @@ impl State {
     fn avatar(&self, hero: Option<Hero>, size: f32) -> El {
         match hero.and_then(|h| self.portraits[h as usize].as_ref()) {
             Some(art) => el().size(size, size).radius(size / 2.).pixels(&art.face),
-            None => icon(&FIRE, size),
+            None => icon(hero.map_or(&FIRE, Hero::emblem), size),
         }
     }
 
@@ -209,6 +212,7 @@ static FOLDER: Icon = Icon {
 };
 static HEART: Icon = Icon::svg("heart", include_str!("../assets/heart.svg"));
 static COIN: Icon = Icon::svg("gold", include_str!("../assets/gold.svg"));
+static RELIC: Icon = Icon::svg("relic", include_str!("../assets/relic.svg"));
 static CARDS: Icon = Icon::svg("cards", include_str!("../assets/cards.svg"));
 
 fn line(v: impl Into<String>, size: f32, weight: f32, color: Color) -> El {
@@ -662,8 +666,11 @@ impl Style {
             .center_y()
             .gap(10.)
             .flex_wrap()
-            .child(line(title, 18., 700., self.ink))
-            .child(el().grow(1.));
+            .child(line(title, 18., 700., self.ink));
+        if title == "Deck" {
+            header = header.child(deck::switch(s, self));
+        }
+        header = header.child(el().grow(1.));
         for (tier, count) in counts {
             let color = match tier {
                 "rare" if count > 0 => self.gold,
@@ -713,51 +720,12 @@ impl Style {
                     .visible(s.names.card_tier(card), card.contains('+'))
             })
             .collect();
-        let cols = (((width - 301. - 48. + 9.) / 214.).floor() as usize).max(1);
-        // Padding contributes to the flex basis, even for an empty final slot.
-        let slot = || row().grow(1.).w(0.).padding(10.);
-        let mut grid = col().gap(7.).w_full();
-        for chunk in groups.chunks(cols) {
-            let mut strip = row().w_full().gap(9.);
-            for ((name, card, misc), count) in chunk {
-                let improved = card.contains('+');
-                let color = if improved { self.upgrade } else { self.ink };
-                let mut tile = slot()
-                    .center_y()
-                    .gap(5.)
-                    .fill(if improved {
-                        self.upgrade.alpha(0.105)
-                    } else {
-                        self.tile
-                    })
-                    .border(
-                        1.,
-                        if improved {
-                            self.upgrade.alpha(0.24)
-                        } else {
-                            self.rule.alpha(0.55)
-                        },
-                    )
-                    .radius(6.)
-                    .child(line(name, 13., 550., color).w(0.).grow(1.).wrap_anywhere());
-                if *count > 1 {
-                    tile = tile.child(self.sub(format!("×{count}")))
-                }
-                if let Some(info) = s.names.preview(card, *misc) {
-                    tile = preview::target(
-                        tile.hover(self.ink.alpha(0.10)),
-                        format!("card-{card}-{misc}"),
-                        info,
-                    );
-                }
-                strip = strip
-                    .child(tile.opacity(s.filters.cards.alpha(s.names.card_tier(card), improved)));
-            }
-            for _ in chunk.len()..cols {
-                strip = strip.child(slot())
-            }
-            grid = grid.child(strip)
-        }
+        let grid = deck::render(
+            s,
+            self,
+            &groups,
+            width - SIDEBAR_WIDTH - DIVIDER_WIDTH - 48.,
+        );
         let relics: Vec<_> = st["relics"]
             .as_array()
             .into_iter()
@@ -777,15 +745,24 @@ impl Style {
                 continue;
             }
             let alpha = s.filters.relics.alpha(tier, false);
-            let Some((info, img)) = s
-                .names
-                .relic_info
-                .get(id)
-                .and_then(|info| s.art.get(&info.path).map(|img| (info, img)))
+            let info = s.names.relic_info.get(id);
+            let Some((info, img)) = info.and_then(|v| s.art.get(&v.path).map(|img| (v, img)))
             else {
                 has_missing = true;
-                missing =
-                    missing.child(line(s.names.relic(id), 13., 400., self.ink).opacity(alpha));
+                let mut item = row()
+                    .center_y()
+                    .gap(5.)
+                    .opacity(alpha)
+                    .child(icon(&RELIC, 23.))
+                    .child(
+                        line(s.names.relic(id), 13., 500., self.ink)
+                            .shrink()
+                            .wrap_anywhere(),
+                    );
+                if let Some(info) = info {
+                    item = preview::target(item, format!("relic-{i}-{id}"), info.clone());
+                }
+                missing = missing.child(item);
                 continue;
             };
             let item = el()
@@ -890,6 +867,7 @@ impl Style {
     }
 }
 fn view(s: &State, cx: &mut Cx<State>) -> El {
+    s.art.begin_frame();
     let t = Style::new(cx.system_dark());
     let history = s.history();
     let selected = history.selected;
@@ -1086,7 +1064,17 @@ fn main() {
         min_size: Some((840., 560.)),
         poll: Some(toast::poll),
         on_key: Some(history::key),
-        ..AppSpec::new("Campfire", (970., 690.), State::default, view)
+        ..AppSpec::new(
+            "Campfire",
+            (970., 690.),
+            || State {
+                deck: paths()
+                    .map(|(root, _)| deck::Preference::load(root.join("deck-view")))
+                    .unwrap_or_default(),
+                ..State::default()
+            },
+            view,
+        )
     });
     let app = app.chrome(rune::Chrome {
         full_size_content: false,

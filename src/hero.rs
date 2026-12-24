@@ -1,4 +1,4 @@
-use rune::{Color, Pixels};
+use rune::{Color, Icon, Pixels};
 use std::path::Path;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,6 +36,19 @@ impl Hero {
             Self::Silent => "Silent",
             Self::Defect => "Defect",
             Self::Watcher => "Watcher",
+        }
+    }
+
+    pub fn emblem(self) -> &'static Icon {
+        static BLADE: Icon = Icon::svg("blade", include_str!("../assets/blade.svg"));
+        static LEAF: Icon = Icon::svg("leaf", include_str!("../assets/leaf.svg"));
+        static CORE: Icon = Icon::svg("core", include_str!("../assets/core.svg"));
+        static EYE: Icon = Icon::svg("eye", include_str!("../assets/eye.svg"));
+        match self {
+            Self::Ironclad => &BLADE,
+            Self::Silent => &LEAF,
+            Self::Defect => &CORE,
+            Self::Watcher => &EYE,
         }
     }
 

@@ -13,6 +13,9 @@ pub struct Names {
 }
 
 pub fn game_entry(jar: &Path, entry: &str) -> Option<Vec<u8>> {
+    if !jar.is_file() {
+        return None;
+    }
     #[cfg(windows)]
     let mut reader = {
         use std::os::windows::process::CommandExt;

@@ -291,6 +291,22 @@ mod tests {
         assert!(matches!(rx.try_recv(),Ok(Job::Delete(ids)) if ids==["other"]));
     }
     #[test]
+    fn missing_game_keeps_archive_browsable() {
+        let mut rt = sized_fixture((840., 560.), true);
+        rt.state.names = crate::names::Names::load(std::path::Path::new("Cargo.toml"));
+        rt.frame(0.);
+        assert!(rt.find("card-Strike_R-0").is_some());
+        assert!(rt.find("deck-basic").is_some());
+        click(&mut rt, "deck-grid");
+        assert!(rt.find("grid-Strike_R-0").is_some());
+        click(&mut rt, "deck-list");
+        assert!(rt.find("card-Strike_R-0").is_some());
+        for warning in rt.overflow_warnings() {
+            panic!("{}", warning.message)
+        }
+    }
+
+    #[test]
     fn adaptive_plot() {
         for n in [2, 3, 40] {
             let mut rt = sized_fixture((840., 560.), true);
@@ -461,9 +477,11 @@ mod tests {
     fn filtered_last_row_matches_full_rows() {
         let game = crate::paths().unwrap().1;
         for (size, above) in [
+            ((840., 560.), "card-EmptyMind+-0"),
             ((970., 760.), "card-EmptyMind+-0"),
             ((1100., 760.), "card-EmptyMind+-0"),
-            ((1280., 760.), "card-ForeignInfluence+-0"),
+            ((1280., 760.), "card-EmptyMind+-0"),
+            ((1360., 760.), "card-ForeignInfluence+-0"),
         ] {
             let mut rt = App::new(AppSpec::new("Campfire", size, State::default, view))
                 .headless_runtime(size, Env::new(true, 1.));
@@ -494,6 +512,28 @@ mod tests {
             let [last_x, _, last_width, _] = rt.presented("card-Tantrum+-0").unwrap().0;
             assert_eq!(last_width, width, "{size:?}");
             assert_eq!(last_x, x, "{size:?}");
+            let jar = game.join("desktop-1.0.jar");
+            rt.state.art.frames = crate::card_frame::Frames::load(&jar);
+            for id in ["MentalFortress", "EmptyMind", "Tantrum"] {
+                let path = rt.state.names.preview(id, 0).unwrap().path;
+                rt.state
+                    .art
+                    .insert(path.clone(), crate::preview::load(&jar, &path).unwrap());
+            }
+            click(&mut rt, "deck-grid");
+            assert!(rt.find("grid-Strike_P-0").is_none());
+            assert!(rt.find("stack-MentalFortress+-0").is_some());
+            assert!(rt.find("stack-EmptyMind+-0").is_none());
+            let [first, _, w, h] = rt.presented("grid-EmptyMind+-0").unwrap().0;
+            let [end, _, ew, eh] = rt.presented("grid-Tantrum+-0").unwrap().0;
+            assert_eq!((w, h), (ew, eh));
+            assert!(((end - first) / (w + 10.) - ((end - first) / (w + 10.)).round()).abs() < 0.01);
+            for warning in rt.overflow_warnings() {
+                panic!("{size:?} {}", warning.message)
+            }
+            click(&mut rt, "deck-list");
+            assert!(rt.find(above).is_some());
+            assert!(rt.find("card-Strike_P-0").is_none());
         }
     }
     #[test]

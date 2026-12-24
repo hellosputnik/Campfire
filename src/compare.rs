@@ -334,6 +334,8 @@ fn entry(
         let info = s.names.relic_info.get(id).cloned();
         if let Some(image) = info.as_ref().and_then(|v| s.art.get(&v.path)) {
             node = node.child(el().size(30., 30.).pixels(image));
+        } else {
+            node = node.child(icon(&crate::RELIC, 22.));
         }
         (s.names.relic(id).to_owned(), info)
     };

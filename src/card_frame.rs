@@ -87,9 +87,10 @@ impl Layer {
             top: top as f32,
         })
     }
-    fn draw(&self) -> El {
+    fn draw(&self, scale: f32) -> El {
         let (w, h) = self.pixels.size();
-        place(
+        position(
+            scale,
             el().pixels(&self.pixels),
             self.left,
             self.top,
@@ -100,9 +101,9 @@ impl Layer {
 }
 
 const SCALE: f32 = 0.36;
-fn place(node: El, x: f32, y: f32, w: f32, h: f32) -> El {
-    node.size(w * SCALE, h * SCALE)
-        .absolute((x - 170.) * SCALE, (y - 46.) * SCALE)
+fn position(scale: f32, node: El, x: f32, y: f32, w: f32, h: f32) -> El {
+    node.size(w * scale, h * scale)
+        .absolute((x - 170.) * scale, (y - 46.) * scale)
 }
 
 pub(crate) fn font(size: f32) -> TextStyle {
@@ -122,7 +123,7 @@ fn outlined(value: &str, size: f32, color: Color, stroke: f32) -> El {
     label
 }
 
-fn rules(body: &str) -> El {
+fn rules(body: &str, factor: f32) -> El {
     let lines: Vec<_> = body.lines().collect();
     let size = [16., 15., 14., 13., 12., 11.]
         .into_iter()
@@ -147,7 +148,7 @@ fn rules(body: &str) -> El {
         };
         content = content.child(
             text(line.to_owned())
-                .font(font(size))
+                .font(font(size * factor))
                 .color(ink)
                 .text_shadow(0., 1., 1., Color::srgb(0x181728))
                 .align(Align::Center)
@@ -178,6 +179,38 @@ impl Frames {
         art: Option<&Pixels>,
         key: &str,
     ) -> Option<El> {
+        Some(self.face(card, kind, art, Some(key), SCALE)?.anchored(
+            key,
+            Side::Left,
+            Align::Center,
+            10.,
+        ))
+    }
+    pub fn inline(
+        &self,
+        card: &crate::preview::Preview,
+        art: Option<&Pixels>,
+        width: f32,
+    ) -> Option<El> {
+        self.face(card, card.kind.as_deref()?, art, None, width / 684.)
+    }
+    fn face(
+        &self,
+        card: &crate::preview::Preview,
+        kind: &str,
+        art: Option<&Pixels>,
+        hover: Option<&str>,
+        scale: f32,
+    ) -> Option<El> {
+        let factor = scale / SCALE;
+        let place = |node, x, y, w, h| position(scale, node, x, y, w, h);
+        let mark = |node: El, key: &str| {
+            if hover.is_some() {
+                node.key(key.to_owned())
+            } else {
+                node
+            }
+        };
         let color = card.path.split('/').nth(2)?;
         let (shape, background) = match color {
             "curse" => ("skill".to_owned(), "black"),
@@ -188,10 +221,8 @@ impl Frames {
         let bg = self.0.get(&format!("bg_{shape}_{background}"))?;
         let border = self.0.get(&format!("frame_{shape}_{tier}"))?;
         let banner = self.0.get(&format!("banner_{tier}"))?;
-        let mut panel = el()
-            .key("item-preview")
-            .size(684. * SCALE, 906. * SCALE)
-            .anchored(key, Side::Left, Align::Center, 10.)
+        let mut panel = mark(el(), "item-preview")
+            .size(684. * scale, 906. * scale)
             .child(place(
                 el().fill(Color::srgb(0x08070e).alpha(0.42)).radius(5.),
                 228.,
@@ -199,16 +230,20 @@ impl Frames {
                 600.,
                 834.,
             ))
-            .child(bg.draw());
+            .child(bg.draw(scale));
         // Keep layer identities stable when an uncached painting arrives.
         let (y, height) = match shape.as_str() {
             "power" => (120., 433.),
             "skill" => (165., 380.),
             _ => (171., 380.),
         };
-        let mut painting = el().key("card-art");
+        let mut painting = mark(el(), "card-art");
         if let Some(image) = art {
             painting = painting.pixels(image);
+        } else {
+            painting = painting
+                .center()
+                .child(rune::icon(&crate::CARDS, 80. * factor));
         }
         panel = panel.child(place(painting, 262., y, 500., height));
         let name_color = if card.upgraded {
@@ -219,20 +254,24 @@ impl Frames {
         let width = rune::text::measure(&card.name, &[], font(17.), None).0;
         let title_size = 17. * (155. / width.max(155.));
         panel = panel
-            .child(border.draw().key("card-frame"))
-            .child(banner.draw())
+            .child(mark(border.draw(scale), "card-frame"))
+            .child(banner.draw(scale))
             .child(place(
-                el().center()
-                    .child(outlined(&card.name, title_size, name_color, 1.)),
+                el().center().child(outlined(
+                    &card.name,
+                    title_size * factor,
+                    name_color,
+                    factor,
+                )),
                 286.,
                 138.,
                 452.,
                 74.,
             ))
             .child(place(
-                el().center().key("card-type").label(kind).child(
+                mark(el().center(), "card-type").label(kind).child(
                     text(kind.to_owned())
-                        .font(font(11.5))
+                        .font(font(11.5 * factor))
                         .color(Color::srgb(0x332b30)),
                 ),
                 448.,
@@ -241,7 +280,11 @@ impl Frames {
                 49.,
             ))
             .child(place(
-                el().center().child(description(rules(&card.body), key)),
+                el().center().child(if let Some(key) = hover {
+                    description(rules(&card.body, factor), key)
+                } else {
+                    rules(&card.body, factor)
+                }),
                 270.,
                 586.,
                 484.,
@@ -255,10 +298,15 @@ impl Frames {
             panel = panel
                 .child(place(el().pixels(&orb.pixels), 176., 54., 132., 144.))
                 .child(place(
-                    el().key("card-energy")
+                    mark(el(), "card-energy")
                         .label(format!("{} Energy", card.cost))
                         .center()
-                        .child(outlined(&card.cost, 29., Color::srgb(0xfff9e8), 1.6)),
+                        .child(outlined(
+                            &card.cost,
+                            29. * factor,
+                            Color::srgb(0xfff9e8),
+                            1.6 * factor,
+                        )),
                     176.,
                     60.,
                     132.,

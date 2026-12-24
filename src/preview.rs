@@ -16,22 +16,35 @@ pub struct Art {
     requested: RefCell<HashSet<String>>,
     pub images: HashMap<String, Pixels>,
     cards: VecDeque<String>,
+    visible: RefCell<HashSet<String>>,
 }
 impl Art {
-    // Keep the small relic icons, but bound the number of 500x380 card paintings.
+    // Protect the entire displayed deck, even when it exceeds the hover cache.
+    pub fn begin_frame(&self) {
+        self.visible.borrow_mut().clear();
+    }
     pub fn insert(&mut self, path: String, image: Pixels) {
-        if path.starts_with("images/1024Portraits/") {
-            if self.cards.len() >= 32
-                && let Some(old) = self.cards.pop_front()
-            {
+        if path.starts_with("images/1024Portraits/") && !self.images.contains_key(&path) {
+            self.cards.push_back(path.clone());
+            while self.cards.len() > 32 {
+                let Some(i) = self
+                    .cards
+                    .iter()
+                    .position(|k| !self.visible.borrow().contains(k) && *k != path)
+                else {
+                    break;
+                };
+                let old = self.cards.remove(i).unwrap();
                 self.images.remove(&old);
                 self.requested.get_mut().remove(&old);
             }
-            self.cards.push_back(path.clone());
         }
         self.images.insert(path, image);
     }
     pub fn get(&self, path: &str) -> Option<&Pixels> {
+        if path.starts_with("images/1024Portraits/") {
+            self.visible.borrow_mut().insert(path.into());
+        }
         if let Some(tx) = &self.tx
             && self.requested.borrow_mut().insert(path.into())
         {
@@ -65,7 +78,7 @@ pub struct Preview {
     pub name: String,
     pub path: String,
     pub body: String,
-    kind: Option<String>,
+    pub(crate) kind: Option<String>,
     relic: Option<Relic>,
     pub(crate) cost: String,
     pub(crate) trim: &'static str,
@@ -218,6 +231,8 @@ impl Preview {
             let mut painting = el().key("card-art").w_full().h(166.).radius(6.);
             if let Some(image) = art {
                 painting = painting.pixels(image);
+            } else {
+                painting = painting.center().child(icon(&crate::CARDS, 80.));
             }
             panel = panel.child(title).child(painting);
             return panel
@@ -319,6 +334,8 @@ impl Relic {
         }
         if let Some(img) = art {
             portrait = portrait.child(el().size(138., 138.).pixels(img).absolute(17., 17.));
+        } else {
+            portrait = portrait.child(icon(&crate::RELIC, 88.).absolute(42., 42.));
         }
         let mut spans = Vec::new();
         for word in &self.keywords {
