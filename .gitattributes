@@ -1,0 +1,3 @@
+# Release checks compare the embedded notices byte for byte across runners.
+LICENSE text eol=lf
+THIRD_PARTY_NOTICES.txt text eol=lf

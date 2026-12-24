@@ -1,6 +1,7 @@
 name: Build Campfire
 on:
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
@@ -23,13 +24,24 @@ jobs:
           persist-credentials: false
       - run: rustup update stable --no-self-update
       - run: rustup default stable
+      - name: Cache Rust dependencies
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target/release/deps
+            target/release/build
+            target/release/.fingerprint
+          key: rust-${{ matrix.platform }}-${{ hashFiles('Cargo.lock', 'core/Cargo.lock') }}
       - name: Build Windows executable
         if: runner.os == 'Windows'
         shell: cmd
         run: call build-windows.cmd
       - name: Package Windows executable
         if: runner.os == 'Windows'
-        run: Compress-Archive dist/Campfire.exe dist/Campfire-Windows-x64.zip
+        run: Compress-Archive -Path dist/Campfire.exe,LICENSE,THIRD_PARTY_NOTICES.txt -DestinationPath dist/Campfire-Windows-x64.zip
       - name: Build and package macOS app
         if: runner.os == 'macOS'
         run: |
@@ -37,6 +49,7 @@ jobs:
           lipo dist/Campfire.app/Contents/MacOS/Campfire -verify_arch arm64
           codesign --verify --strict dist/Campfire.app
           ditto -c -k --keepParent dist/Campfire.app dist/Campfire-macOS-arm64.zip
+          zip -q dist/Campfire-macOS-arm64.zip LICENSE THIRD_PARTY_NOTICES.txt
       - uses: actions/upload-artifact@v6
         with:
           name: Campfire-${{ matrix.platform }}
