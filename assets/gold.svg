@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 56 48">
+  <defs>
+    <linearGradient id="metal" x1=".15" y1="0" x2=".7" y2="1"><stop stop-color="#fff8aa"/><stop offset=".38" stop-color="#ffdd44"/><stop offset=".79" stop-color="#ffb418"/><stop offset="1" stop-color="#e87c0c"/></linearGradient>
+    <linearGradient id="edge"><stop stop-color="#b9640b"/><stop offset=".3" stop-color="#ffbe24"/><stop offset=".55" stop-color="#ef8514"/><stop offset="1" stop-color="#90400c"/></linearGradient>
+  </defs>
+  <g stroke="#58270b" stroke-width="2.2">
+    <path fill="url(#edge)" d="M24 25H53V36C53 44 24 44 24 36Z"/>
+    <path fill="url(#edge)" d="M25 18H54V28C54 36 25 36 25 28Z"/>
+    <path fill="url(#edge)" d="M23 10H52V20C52 28 23 28 23 20Z"/>
+    <ellipse cx="37.5" cy="10" rx="14.5" ry="6.3" fill="url(#metal)"/>
+  </g>
+  <path stroke="#ffdf54" stroke-width="2.4" fill="none" d="M34 24Q45 26 51 21M34 33Q46 34 52 30"/>
+  <ellipse cx="38" cy="10" rx="9" ry="3" fill="#df8d12"/>
+  <g transform="rotate(-24 20 26)">
+    <ellipse cx="21" cy="28" rx="16" ry="18.5" stroke="#542509" stroke-width="2.5" fill="#c8730a"/>
+    <ellipse cx="18" cy="25" rx="15.5" ry="18" fill="url(#metal)" stroke="#6d3510" stroke-width="2"/>
+    <ellipse cx="18" cy="25" rx="11" ry="13" fill="#ce710b" stroke="#fff17c" stroke-width="1.6"/>
+    <ellipse cx="18" cy="27" rx="9.5" ry="11" fill="#ef9911"/>
+    <path fill="#fff27d" d="M18 15L25 25 18 35 11 25Z"/>
+    <path fill="#ffcb29" d="M18 15V35L25 25Z"/>
+  </g>
+  <path fill="#fffbd0" d="M11 3L13 11 20 13 13 15 11 22 9 15 2 13 9 11Z"/>
+</svg>

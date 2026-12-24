@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120">
+ <defs>
+  <linearGradient id="venom" x2=".3" y2="1"><stop stop-color="#ceeb71"/><stop offset=".45" stop-color="#579c57"/><stop offset="1" stop-color="#0d342d"/></linearGradient>
+  <linearGradient id="bone" x2=".8" y2=".55"><stop stop-color="#ffffdf"/><stop offset=".6" stop-color="#e8deb3"/><stop offset="1" stop-color="#9c946e"/></linearGradient>
+ </defs>
+ <circle cx="60" cy="60" r="51" fill="#162c26" stroke="#9ab858" stroke-width="3"/>
+ <circle cx="60" cy="60" r="46" fill="url(#venom)"/>
+ <path fill="#16312c" d="M12 68L17 30 32 56 45 16 61 48 93 23 90 60 106 45 105 75Z"/>
+ <g stroke="#14211d" stroke-linejoin="round" stroke-width="3">
+  <path fill="url(#venom)" d="M12 91L31 69 27 51 38 29 61 22 85 31 94 58 90 74 116 97 88 91 95 106 64 114 26 102 32 93 5 97Z"/>
+  <path fill="#101d20" d="M30 67L42 39 64 34 80 49 87 74 66 97 44 85Z"/>
+  <path fill="url(#bone)" d="M47 48L23 36 14 13 14 32 4 25 11 42 25 48 14 50 30 56 44 56ZM70 47L91 31 93 8 99 24 111 12 107 32 96 44 113 38 101 50 79 56Z"/>
+  <path fill="url(#bone)" d="M31 47L45 31 63 29 83 43 81 60 69 67 64 81 51 89 43 83 42 69 31 61Z"/>
+ </g>
+ <path fill="#fffee1" d="M33 50L46 34 59 32 47 47 53 53 47 61 45 77 42 62Z"/>
+ <path fill="#0c1b1a" d="M33 49Q44 46 48 62L39 60ZM76 46Q60 47 57 62L70 59ZM47 79L51 66 53 80 49 84ZM56 80L58 69 61 75Z"/>
+ <path fill="#b6ff59" d="M37 53L44 56 41 57ZM63 56L72 51 68 56Z"/>
+ <path fill="#276242" d="M31 73L59 93 86 72 76 90 64 98 86 94 72 105 44 102 27 86 47 91Z"/>
+ <path fill="#93c85e" d="M19 87L29 75 40 85 31 82ZM39 95L64 101 83 94 66 107ZM88 71L94 79 76 86Z"/>
+ <path fill="#d0f685" d="M37 32L54 22 69 26 55 26ZM99 82L110 92 94 86Z"/>
+</svg>

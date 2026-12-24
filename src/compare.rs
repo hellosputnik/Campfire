@@ -1,0 +1,509 @@
+use crate::{El, Hero, Point, State, Style, col, el, floor, hero, line, preview, row, stage};
+use rune::{Align, ScrollSpec, icon};
+use std::collections::BTreeMap;
+
+impl State {
+    pub fn start_comparison(&mut self, id: &str) {
+        self.select(id);
+        self.compare_from = false;
+        self.compare_gold = false;
+        self.show_timeline = false;
+        self.baseline = Some(id.into());
+    }
+    pub fn choose_endpoint(&mut self, id: &str) {
+        if let Some(from) = &self.baseline {
+            if self.compare_from {
+                if *from == self.selected {
+                    self.start_comparison(id);
+                } else if self.selected != id {
+                    self.baseline = Some(id.into());
+                    self.hover = None;
+                    self.focus_preview = None;
+                }
+                self.compare_from = false;
+                return;
+            }
+            if from == id {
+                return;
+            }
+        }
+        self.select(id);
+    }
+    pub fn end_comparison(&mut self) {
+        if self.baseline.take().is_some() {
+            self.hover = None;
+            self.focus_preview = None;
+            if self
+                .history()
+                .selected
+                .is_none_or(|p| p.id != self.selected)
+            {
+                self.selected.clear();
+            }
+        }
+    }
+}
+
+#[derive(Debug, PartialEq)]
+struct Change {
+    before: Option<String>,
+    after: Option<String>,
+    copies: usize,
+}
+
+fn items(p: &Point, deck: bool) -> Vec<String> {
+    if deck {
+        p.cards()
+    } else {
+        p.state["relics"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|v| v.as_str().map(str::to_owned))
+            .collect()
+    }
+}
+
+fn rank(id: &str) -> u32 {
+    id.split_once('+')
+        .map_or(0, |(_, n)| n.parse().unwrap_or(1))
+}
+
+// Cancel identical copies first. Pair the remaining ranks of the same card
+// in either direction so swapping the two checkpoints reverses the diff.
+fn changes(a: &Point, b: &Point, deck: bool) -> Vec<Change> {
+    let mut groups: BTreeMap<String, [Vec<String>; 2]> = BTreeMap::new();
+    for (side, p) in [a, b].into_iter().enumerate() {
+        for id in items(p, deck) {
+            let base = if deck {
+                id.split('+').next().unwrap_or(&id)
+            } else {
+                &id
+            };
+            groups.entry(base.into()).or_default()[side].push(id);
+        }
+    }
+    let mut out = Vec::new();
+    for (_, [mut before, mut after]) in groups {
+        before.retain(|id| {
+            if let Some(i) = after.iter().position(|other| other == id) {
+                after.swap_remove(i);
+                false
+            } else {
+                true
+            }
+        });
+        before.sort_by_key(|v| rank(v));
+        after.sort_by_key(|v| rank(v));
+        let mut counts = BTreeMap::new();
+        for i in 0..before.len().max(after.len()) {
+            *counts
+                .entry((before.get(i).cloned(), after.get(i).cloned()))
+                .or_insert(0) += 1;
+        }
+        for ((before, after), copies) in counts {
+            out.push(Change {
+                before,
+                after,
+                copies,
+            });
+        }
+    }
+    out
+}
+
+fn cell(node: El) -> El {
+    node.grow(1.).w(0.)
+}
+const MIDDLE: f32 = 132.;
+fn comparison_row() -> El {
+    row().w_full().center_y().gap(6.).px(8.).radius(5.)
+}
+fn endpoint(s: &State, t: &Style, p: &Point, label: &str) -> El {
+    let character = Hero::parse(&p.name).map(|v| v.0);
+    let shade = character.map_or(t.gold, |h| h.color(t.dark));
+    let mut content = col()
+        .gap(5.)
+        .child(
+            row()
+                .center_y()
+                .w_full()
+                .gap(9.)
+                .child(s.avatar(character, 38.))
+                .child(cell(
+                    col()
+                        .gap(2.)
+                        .child(line(label, 12., 550., t.secondary))
+                        .child(line(hero(p), 14., 650., shade).w_full().wrap()),
+                )),
+        )
+        .child(line(floor(p), 18., 700., t.ink).w_full().wrap())
+        .child(t.sub(stage(p)))
+        .child(t.sub(p.when()).w_full().wrap())
+        .child(
+            t.sub(format!(
+                "A{}  ·  {}",
+                p.state["ascension_level"].as_i64().unwrap_or(0),
+                p.seed()
+            ))
+            .w_full()
+            .wrap_anywhere(),
+        );
+    let tag = s.book.tag(p);
+    if !tag.label.is_empty() {
+        content = content.child(line(tag.label, 12., 500., t.gold).wrap_anywhere().w_full());
+    }
+    cell(content)
+}
+
+fn starter(s: &State, p: &Point) -> El {
+    let hero = Hero::parse(&p.name).map(|v| v.0);
+    let id = match hero {
+        Some(Hero::Ironclad) => "Burning Blood",
+        Some(Hero::Silent) => "Ring of the Snake",
+        Some(Hero::Watcher) => "PureWater",
+        Some(Hero::Defect) => "Cracked Core",
+        None => return s.avatar(None, 18.),
+    };
+    if let Some(img) = s
+        .names
+        .relic_info
+        .get(id)
+        .and_then(|info| s.art.get(&info.path))
+    {
+        el().size(20., 20.)
+            .child(el().size(30., 30.).absolute(-5., -5.).pixels(img))
+    } else {
+        s.avatar(hero, 20.)
+    }
+}
+fn delta(t: &Style, d: i64) -> El {
+    let (text, color) = if d == 0 {
+        ("—".into(), t.secondary)
+    } else {
+        (format!("{d:+}"), if d > 0 { t.upgrade } else { t.health })
+    };
+    line(text, 14., 650., color)
+}
+fn stats(s: &State, t: &Style, a: &Point, b: &Point) -> El {
+    let column = |node: El| cell(row().center_y().child(el().grow(1.)).child(node));
+    let title =
+        |label: &str, p: &Point| column(t.sub(format!("{label}  {}", p.state["floor_num"])));
+    let mut table = col().w_full().child(
+        comparison_row()
+            .h(26.)
+            .child(t.sub("Run stats").w(MIDDLE))
+            .child(title("From", a))
+            .child(title("To", b))
+            .child(column(t.sub("Change"))),
+    );
+    let split = Hero::parse(&a.name).map(|v| v.0) != Hero::parse(&b.name).map(|v| v.0);
+    for (field, title, symbol) in [
+        ("current_health", "HP", Some(&crate::HEART)),
+        ("max_health", "Max HP", Some(&crate::HEART)),
+        ("gold", "Gold", Some(&crate::COIN)),
+        ("cards", "Cards", Some(&crate::CARDS)),
+        ("relics", "Relics", None),
+    ] {
+        let value = |p: &Point| {
+            p.state[field]
+                .as_i64()
+                .or_else(|| p.state[field].as_array().map(|v| v.len() as i64))
+        };
+        let (Some(x), Some(y)) = (value(a), value(b)) else {
+            continue;
+        };
+        if field == "max_health" && x == y {
+            continue;
+        }
+        let mut label = row().w(MIDDLE).gap(8.).center_y();
+        if let Some(sym) = symbol {
+            label = label.child(icon(sym, 18.))
+        } else if !split {
+            label = label.child(starter(s, a))
+        }
+        let number = |v: i64, p: &Point, bold: bool| {
+            let text = if field == "current_health" && p.state["max_health"].is_number() {
+                format!("{v} / {}", p.state["max_health"])
+            } else {
+                v.to_string()
+            };
+            let mut content = row().gap(6.).center_y();
+            if split && field == "relics" {
+                content = content.child(starter(s, p))
+            }
+            column(content.child(line(
+                text,
+                14.,
+                if bold { 650. } else { 500. },
+                if bold { t.ink } else { t.secondary },
+            )))
+        };
+        table = table.child(t.divider()).child(
+            comparison_row()
+                .key(format!("metric-{field}"))
+                .h(31.)
+                .child(label.child(line(title, 13., 550., t.ink)))
+                .child(number(x, a, false))
+                .child(number(y, b, true))
+                .child(column(delta(t, y - x))),
+        );
+    }
+    table
+}
+
+fn timeline(s: &State, t: &Style, points: &[&Point]) -> El {
+    let mut list = col().gap(10.).w_full().key("floor-list");
+    for pair in points.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        let mut header = row()
+            .w_full()
+            .gap(8.)
+            .center_y()
+            .child(line(floor(b), 14., 650., t.ink).shrink().wrap())
+            .child(t.sub(stage(b)))
+            .child(el().grow(1.));
+        for (field, sym) in [("current_health", &crate::HEART), ("gold", &crate::COIN)] {
+            if let (Some(x), Some(y)) = (a.state[field].as_i64(), b.state[field].as_i64())
+                && x != y
+            {
+                header = header.child(icon(sym, 16.)).child(delta(t, y - x));
+            }
+        }
+        list = list.child(t.divider()).child(header);
+        for deck in [true, false] {
+            for (i, c) in changes(a, b, deck).iter().enumerate() {
+                let (action, p, id) = match (&c.before, &c.after) {
+                    (None, Some(id)) => ("Added", b, id),
+                    (Some(id), None) => ("Removed", a, id),
+                    (Some(x), Some(y)) => (
+                        if rank(x) < rank(y) {
+                            "Upgraded"
+                        } else {
+                            "Lower rank"
+                        },
+                        b,
+                        y,
+                    ),
+                    _ => continue,
+                };
+                list = list.child(
+                    row()
+                        .w_full()
+                        .center_y()
+                        .child(t.sub(action).w(95.))
+                        .child(entry(
+                            s,
+                            t,
+                            p,
+                            deck,
+                            Some(id),
+                            c.copies,
+                            format!("step-{}-{deck}-{i}", b.id),
+                        ))
+                        .child(el().grow(1.)),
+                );
+            }
+        }
+    }
+    list
+}
+
+fn entry(
+    s: &State,
+    t: &Style,
+    p: &Point,
+    deck: bool,
+    id: Option<&str>,
+    copies: usize,
+    key: String,
+) -> El {
+    let Some(id) = id else {
+        return cell(line("—", 13., 400., t.secondary).align(Align::Center));
+    };
+    let mut node = row().gap(6.).center().py(4.).radius(4.);
+    let (name, info) = if deck {
+        let misc = p
+            .cards()
+            .iter()
+            .position(|v| v == id)
+            .and_then(|i| p.state["cards"][i]["misc"].as_i64())
+            .unwrap_or(0);
+        (s.names.card(id), s.names.preview(id, misc))
+    } else {
+        let info = s.names.relic_info.get(id).cloned();
+        if let Some(image) = info.as_ref().and_then(|v| s.art.get(&v.path)) {
+            node = node.child(el().size(30., 30.).pixels(image));
+        }
+        (s.names.relic(id).to_owned(), info)
+    };
+    let name = if copies > 1 {
+        format!("{name} ×{copies}")
+    } else {
+        name
+    };
+    node = node.child(
+        line(
+            name,
+            13.,
+            600.,
+            if deck && rank(id) > 0 {
+                t.upgrade
+            } else {
+                t.ink
+            },
+        )
+        .align(Align::Center)
+        .shrink()
+        .wrap_anywhere(),
+    );
+    if let Some(info) = info {
+        node = preview::target(node.hover(t.control), key, info);
+    }
+    cell(node)
+}
+
+fn section(s: &State, t: &Style, a: &Point, b: &Point, deck: bool) -> El {
+    let name = if deck { "Deck" } else { "Relics" };
+    let mut diff = changes(a, b, deck);
+    diff.sort_by_key(|c| {
+        let id = c.after.as_ref().or(c.before.as_ref()).unwrap();
+        if deck {
+            s.names.card(id)
+        } else {
+            s.names.relic(id).to_owned()
+        }
+    });
+    let mut section = col().w_full().gap(6.).child(line(name, 17., 700., t.ink));
+    if diff.is_empty() {
+        return section.child(t.sub("No changes"));
+    }
+    for (i, c) in diff.iter().enumerate() {
+        let (label, ink) = if crate::history::Run::of(a) != crate::history::Run::of(b) {
+            match (&c.before, &c.after) {
+                (None, _) => ("Extra in To", t.secondary),
+                (_, None) => ("Extra in From", t.secondary),
+                _ => ("Different rank", t.gold),
+            }
+        } else {
+            match (&c.before, &c.after) {
+                (None, _) => ("Added", t.upgrade),
+                (_, None) => ("Removed", t.health),
+                (Some(x), Some(y)) if rank(x) < rank(y) => ("Upgraded", t.gold),
+                _ => ("Lower rank", t.secondary),
+            }
+        };
+        let key = format!("diff-{name}-{i}");
+        section = section.child(
+            comparison_row()
+                .key(key.clone())
+                .py(4.)
+                .fill(t.tile)
+                .child(entry(
+                    s,
+                    t,
+                    a,
+                    deck,
+                    c.before.as_deref(),
+                    c.copies,
+                    format!("{key}-from"),
+                ))
+                .child(line(label, 12., 650., ink).align(Align::Center).w(MIDDLE))
+                .child(entry(
+                    s,
+                    t,
+                    b,
+                    deck,
+                    c.after.as_deref(),
+                    c.copies,
+                    format!("{key}-to"),
+                )),
+        );
+    }
+    section
+}
+
+pub fn view(s: &State, t: &Style, from: &Point, to: Option<&Point>, width: f32) -> El {
+    let mut header = row().w_full().gap(20.).child(endpoint(s, t, from, "From"));
+    let mut body = col().w_full().padding(22.).gap(15.);
+    if let Some(to) = to {
+        let points = crate::graph::series(s, from, to);
+        if points.is_empty() {
+            header = header.child(endpoint(s, t, to, "To"));
+            body = body
+                .child(line("Different runs", 20., 700., t.ink).key("different-runs"))
+                .child(header);
+        } else {
+            body = body.child(crate::graph::graph(s, t, &points, width - 44.));
+        }
+        body = body.child(stats(s, t, from, to)).child(t.divider());
+        if points.len() > 2 {
+            body = body.child(
+                row()
+                    .gap(4.)
+                    .child(crate::graph::toggle(
+                        t,
+                        "net-changes",
+                        "Changes",
+                        !s.show_timeline,
+                        |s| s.show_timeline = false,
+                    ))
+                    .child(crate::graph::toggle(
+                        t,
+                        "timeline",
+                        "Floor by floor",
+                        s.show_timeline,
+                        |s| s.show_timeline = true,
+                    )),
+            );
+        }
+        if points.len() > 2 && s.show_timeline {
+            body = body.child(timeline(s, t, &points));
+        } else {
+            body = body
+                .child(section(s, t, from, to, true))
+                .child(t.divider())
+                .child(section(s, t, from, to, false));
+        }
+    } else {
+        body=body.child(header).child(t.divider()).child(line("Choose a second checkpoint",18.,650.,t.ink))
+            .child(line("Select another checkpoint in History or Archived. You can search or switch characters without losing the first checkpoint.",14.,400.,t.secondary).w_full().wrap());
+    }
+    let key = format!("diff-scroll-{}-{}", from.id, to.map_or("", |p| &p.id));
+    col().key("comparison").grow(1.).w(0.).h_full().child(
+        col()
+            .key(key)
+            .w_full()
+            .grow(1.)
+            .shrink()
+            .scroll(ScrollSpec {
+                stick_bottom: false,
+            })
+            .child(body),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    #[test]
+    fn duplicates_and_reverse() {
+        let a = Point {
+            id: "a".into(),
+            name: "IRONCLAD.autosave".into(),
+            date: 0.,
+            digest: String::new(),
+            state: json!({"cards":[{"id":"Strike_R"},{"id":"Strike_R"},{"id":"Bash"},{"id":"Bash"}],"relics":["Anchor","Ginger"]}),
+        };
+        let mut b = a.clone();
+        b.state = json!({"cards":[{"id":"Strike_R"},{"id":"Strike_R","upgrades":1},{"id":"Inflame"}],"relics":["Ginger","Dead Branch"]});
+        let diff = changes(&a, &b, true);
+        assert_eq!(diff.len(), 3);
+        assert_eq!(diff[0].copies, 2);
+        assert_eq!(diff[2].after.as_deref(), Some("Strike_R+"));
+        assert_eq!(changes(&b, &a, true)[2].before, diff[2].after);
+        assert_eq!(changes(&a, &b, false).len(), 2);
+        assert!(changes(&a, &a, true).is_empty());
+    }
+}

@@ -1,0 +1,186 @@
+Akabeko	akabeko.png	8	common	shared
+Anchor	anchor.png	10	common	shared
+Ancient Tea Set	tea_set.png		common	shared
+Art of War	artOfWar.png		common	shared
+Astrolabe	astrolabe.png		boss	shared
+Bag of Marbles	marbles.png	1	common	shared
+Bag of Preparation	bag_of_prep.png	2	common	shared
+Bird Faced Urn	bird_urn.png	2	rare	shared
+Black Blood	blackBlood.png	12	boss	Ironclad
+Black Star	blackstar.png		boss	shared
+Blood Vial	blood_vial.png	2	common	shared
+Bloody Idol	bloodyChalice.png	5	special	shared
+Blue Candle	blueCandle.png	1	uncommon	shared
+Boot	boot.png	4	common	shared
+Bottled Flame	bottledFlame.png		uncommon	shared
+Bottled Lightning	bottledLightning.png		uncommon	shared
+Bottled Tornado	bottledTornado.png		uncommon	shared
+Brimstone	brimstone.png	2,1	shop	Ironclad
+Bronze Scales	bronzeScales.png	3	common	shared
+Burning Blood	burningBlood.png	6	starter	Ironclad
+Busted Crown	crown.png		boss	shared
+Cables	cables.png		uncommon	Defect
+Calipers	calipers.png	15	rare	shared
+Calling Bell	bell.png		boss	shared
+CaptainsWheel	captain_wheel.png	18	rare	shared
+Cauldron	cauldron.png		shop	shared
+Centennial Puzzle	centennialPuzzle.png	3	common	shared
+CeramicFish	ceramic_fish.png	9	common	shared
+Champion Belt	championBelt.png	1	rare	Ironclad
+Charon's Ashes	ashes.png	3	rare	Ironclad
+Chemical X	chemicalX.png	2	shop	shared
+Circlet	circlet.png		special	shared
+CloakClasp	clasp.png	1	rare	Watcher
+ClockworkSouvenir	clockwork.png		shop	shared
+Coffee Dripper	coffeeDripper.png		boss	shared
+Cracked Core	crackedOrb.png		starter	Defect
+CultistMask	cultistMask.png		special	shared
+Cursed Key	cursedKey.png		boss	shared
+Damaru	damaru.png	1	common	Watcher
+Darkstone Periapt	darkstone.png	6	uncommon	shared
+DataDisk	dataDisk.png	1	common	Defect
+Dead Branch	deadBranch.png		rare	shared
+Discerning Monocle	monocle.png		uncommon	shared
+DollysMirror	mirror.png		shop	shared
+Dream Catcher	dreamCatcher.png		common	shared
+Du-Vu Doll	duvuDoll.png	1	rare	shared
+Ectoplasm	ectoplasm.png		boss	shared
+Emotion Chip	emotionChip.png		rare	Defect
+Empty Cage	cage.png		boss	shared
+Enchiridion	enchiridion.png		special	shared
+Eternal Feather	eternal_feather.png	5,3	uncommon	shared
+FaceOfCleric	clericFace.png		special	shared
+FossilizedHelix	helix.png		rare	shared
+Frozen Egg 2	frozenEgg.png		uncommon	shared
+Frozen Eye	frozenEye.png		shop	shared
+FrozenCore	frozenOrb.png		boss	Defect
+Fusion Hammer	burnHammer.png		boss	shared
+Gambling Chip	gamblingChip.png		rare	shared
+Ginger	ginger.png		rare	shared
+Girya	kettlebell.png		rare	shared
+Golden Idol	goldenIdolRelic.png		special	shared
+GoldenEye	golden_eye.png	2	rare	Watcher
+Gremlin Horn	gremlin_horn.png		uncommon	shared
+GremlinMask	gremlinMask.png		special	shared
+HandDrill	drill.png		shop	shared
+Happy Flower	sunflower.png	3	common	shared
+HolyWater	holy_water.png		boss	Watcher
+HornCleat	horn_cleat.png	14	uncommon	shared
+HoveringKite	kite.png		boss	Silent
+Ice Cream	iceCream.png		rare	shared
+Incense Burner	incenseBurner.png		rare	shared
+InkBottle	ink_bottle.png		uncommon	shared
+Inserter	inserter.png		boss	Defect
+Juzu Bracelet	juzuBracelet.png		common	shared
+Kunai	kunai.png	3,1	uncommon	shared
+Lantern	lantern.png		common	shared
+Lee's Waffle	waffle.png	7	shop	shared
+Letter Opener	letterOpener.png	5	uncommon	shared
+Lizard Tail	lizardTail.png		rare	shared
+Magic Flower	magicFlower.png		rare	Ironclad
+Mango	mango.png	14	rare	shared
+Mark of Pain	mark_of_pain.png		boss	Ironclad
+Mark of the Bloom	bloom.png		special	shared
+Matryoshka	matryoshka.png		uncommon	shared
+MawBank	bank.png	12	common	shared
+MealTicket	mealTicket.png	15	common	shared
+Meat on the Bone	meat.png	12	uncommon	shared
+Medical Kit	medicalKit.png		shop	shared
+Melange	melange.png	3	shop	Watcher
+Membership Card	membershipCard.png		shop	shared
+Mercury Hourglass	hourglass.png	3	uncommon	shared
+Molten Egg 2	stoneEgg.png		uncommon	shared
+Mummified Hand	mummifiedHand.png		uncommon	shared
+MutagenicStrength	mutagen.png	3,3	special	shared
+Necronomicon	necronomicon.png	2	special	shared
+NeowsBlessing	lament.png		special	shared
+Nilry's Codex	codex.png		special	shared
+Ninja Scroll	ninjaScroll.png	3	uncommon	Silent
+Nloth's Gift	nlothsGift.png		special	shared
+NlothsMask	nloth.png		special	shared
+Nuclear Battery	battery.png		boss	Defect
+Nunchaku	nunchaku.png	10	common	shared
+Odd Mushroom	mushroom.png		special	shared
+Oddly Smooth Stone	smooth_stone.png	1	common	shared
+Old Coin	oldCoin.png		rare	shared
+Omamori	omamori.png		common	shared
+OrangePellets	pellets.png		shop	shared
+Orichalcum	orichalcum.png	6	common	shared
+Ornamental Fan	ornamentalFan.png	4	uncommon	shared
+Orrery	orrery.png		shop	shared
+Pandora's Box	pandoras_box.png		boss	shared
+Pantograph	pantograph.png	25	uncommon	shared
+Paper Crane	paperCrane.png		uncommon	Silent
+Paper Frog	paperFrog.png		uncommon	Ironclad
+Peace Pipe	peacePipe.png		rare	shared
+Pear	pear.png	10	uncommon	shared
+Pen Nib	penNib.png		common	shared
+Philosopher's Stone	philosopherStone.png	1	boss	shared
+Pocketwatch	pocketwatch.png		rare	shared
+Potion Belt	potion_belt.png		common	shared
+Prayer Wheel	prayerWheel.png		rare	shared
+PreservedInsect	insect.png	25	common	shared
+PrismaticShard	prism.png		shop	shared
+PureWater	clean_water.png		starter	Watcher
+Question Card	questionCard.png		uncommon	shared
+Red Circlet	redCirclet.png		special	shared
+Red Mask	redMask.png	1	special	shared
+Red Skull	red_skull.png	3	common	Ironclad
+Regal Pillow	regal_pillow.png	15	common	shared
+Ring of the Serpent	serpent_ring.png		boss	Silent
+Ring of the Snake	snake_ring.png	2	starter	Silent
+Runic Capacitor	runicCapacitor.png		shop	Defect
+Runic Cube	runicCube.png	1	boss	Ironclad
+Runic Dome	runicDome.png		boss	shared
+Runic Pyramid	runicPyramid.png		boss	shared
+SacredBark	bark.png		boss	shared
+Self Forming Clay	clay.png	3	uncommon	Ironclad
+Shovel	shovel.png		rare	shared
+Shuriken	shuriken.png	3,1	uncommon	shared
+Singing Bowl	singingBowl.png		uncommon	shared
+SlaversCollar	collar.png		boss	shared
+Sling	sling.png	2	shop	shared
+Smiling Mask	merchantMask.png	50	common	shared
+Snake Skull	snakeSkull.png	1	common	Silent
+Snecko Eye	sneckoEye.png		boss	shared
+Sozu	sozu.png		boss	shared
+Spirit Poop	spiritPoop.png		special	shared
+SsserpentHead	serpentHead.png	50	special	shared
+StoneCalendar	calendar.png	7,52	rare	shared
+Strange Spoon	bigSpoon.png		shop	shared
+Strawberry	strawberry.png	7	common	shared
+StrikeDummy	dummy.png	3	uncommon	shared
+Sundial	sundial.png	3	uncommon	shared
+Symbiotic Virus	virus.png		uncommon	Defect
+TeardropLocket	tear_drop_locket.png		uncommon	Watcher
+Test 1	test1.png		uncommon	shared
+Test 3	test3.png		rare	shared
+Test 4	test4.png		rare	shared
+Test 5	test5.png		common	shared
+Test 6	test6.png		uncommon	shared
+The Courier	courier.png		uncommon	shared
+The Specimen	the_specimen.png		rare	Silent
+TheAbacus	abacus.png	6	shop	shared
+Thread and Needle	threadAndNeedle.png	4	rare	shared
+Tingsha	tingsha.png	3	rare	Silent
+Tiny Chest	tinyChest.png	4	common	shared
+Tiny House	tinyHouse.png	50,5	boss	shared
+Toolbox	toolbox.png		shop	shared
+Torii	torii.png	5	rare	shared
+Tough Bandages	tough_bandages.png	3	rare	Silent
+Toxic Egg 2	toxicEgg.png		uncommon	shared
+Toy Ornithopter	ornithopter.png	5	common	shared
+TungstenRod	tungsten.png	1	rare	shared
+Turnip	turnip.png		rare	shared
+TwistedFunnel	funnel.png		shop	Silent
+Unceasing Top	top.png		rare	shared
+Vajra	vajra.png	1	common	shared
+Velvet Choker	redChoker.png	6	boss	shared
+VioletLotus	violet_lotus.png		boss	Watcher
+War Paint	warPaint.png	2	common	shared
+WarpedTongs	tongs.png		special	shared
+Whetstone	whetstone.png	2	common	shared
+White Beast Statue	whiteBeast.png		uncommon	shared
+WingedGreaves	winged.png		rare	shared
+WristBlade	wBlade.png		boss	Silent
+Yang	duality.png		uncommon	Watcher

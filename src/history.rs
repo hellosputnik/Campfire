@@ -1,0 +1,537 @@
+use crate::{El, Hero, Point, State, Style, hero, line, notes, row};
+use rune::{Key, KeyEvent, Tx};
+use std::collections::HashMap;
+
+// No persistent run UUID is present in vanilla autosaves.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub struct Run(String, i64, i64, i64);
+impl Run {
+    pub(crate) fn of(p: &Point) -> Self {
+        let n = |k: &str| p.state[k].as_i64().unwrap_or_default();
+        Self(
+            p.name.clone(),
+            n("seed"),
+            n("ascension_level"),
+            n("daily_date"),
+        )
+    }
+}
+
+pub struct Group<'a> {
+    run: Run,
+    pub points: Vec<&'a Point>,
+    pub open: bool,
+    pub oldest: &'a str,
+}
+
+pub struct History<'a> {
+    pub groups: Vec<Group<'a>>,
+    pub visible: Vec<&'a Point>,
+    pub selected: Option<&'a Point>,
+    pub count: usize,
+}
+
+impl State {
+    pub fn history(&self) -> History<'_> {
+        let q = self.query.text.trim().to_lowercase();
+        let mut groups: Vec<Group> = Vec::new();
+        let mut index = HashMap::new();
+        let mut count = 0;
+        let mut oldest = HashMap::new();
+        let selected_run = self
+            .book
+            .points
+            .iter()
+            .find(|p| p.id == self.selected)
+            .map(Run::of);
+        for p in &self.book.points {
+            // Older captures still count as comparison targets when hidden by a filter.
+            let run = Run::of(p);
+            oldest.insert(run.clone(), p.id.as_str());
+            if self
+                .filter
+                .is_some_and(|h| Hero::parse(&p.name).map(|v| v.0) != Some(h))
+                || self.book.tag(p).cleared != self.cleared
+                || !(q.is_empty()
+                    || self.book.matches(p, &q, self.cleared)
+                    || self.names.matches(p, &q))
+            {
+                continue;
+            }
+            let i = *index.entry(run.clone()).or_insert_with(|| {
+                let i = groups.len();
+                let open = !q.is_empty()
+                    || self
+                        .expanded
+                        .get(&run)
+                        .copied()
+                        .unwrap_or(i == 0 || selected_run.as_ref() == Some(&run));
+                groups.push(Group {
+                    run,
+                    points: vec![],
+                    open,
+                    oldest: "",
+                });
+                i
+            });
+            groups[i].points.push(p);
+            count += 1;
+        }
+        for group in &mut groups {
+            group.oldest = oldest[&group.run];
+        }
+        let visible: Vec<_> = groups
+            .iter()
+            .filter(|g| g.open)
+            .flat_map(|g| g.points.iter().copied())
+            .collect();
+        let selected = visible
+            .iter()
+            .copied()
+            .find(|p| p.id == self.selected)
+            .or_else(|| visible.first().copied());
+        History {
+            groups,
+            visible,
+            selected,
+            count,
+        }
+    }
+    pub fn previous(&self, id: &str) -> Option<&Point> {
+        let mut points = self.book.points.iter();
+        let run = Run::of(points.find(|p| p.id == id)?);
+        points.find(|p| Run::of(p) == run)
+    }
+}
+
+impl Style {
+    pub fn run_header(&self, s: &State, group: &Group) -> El {
+        let p = group.points[0];
+        let run = group.run.clone();
+        let open = group.open;
+        let title = format!("{}  ·  {}  ·  A{}", hero(p), p.seed(), run.2);
+        let mut header = row()
+            .key(format!("run-{}", p.id))
+            .w_full()
+            .center_y()
+            .gap(6.)
+            .px(8.)
+            .h(32.)
+            .child(line(
+                if open { "▾" } else { "▸" },
+                12.,
+                600.,
+                self.secondary,
+            ))
+            .child(
+                line(&title, 11.5, 600., self.ink)
+                    .grow(1.)
+                    .w(0.)
+                    .truncate_fade(),
+            )
+            .child(self.sub(group.points.len().to_string()));
+        if s.query.text.trim().is_empty() {
+            header = header
+                .role("button")
+                .label(format!(
+                    "{} {title}",
+                    if open { "Collapse" } else { "Expand" }
+                ))
+                .focusable(true)
+                .radius(5.)
+                .hover(self.control)
+                .on_press(move |s: &mut State| {
+                    s.expanded.insert(run.clone(), !open);
+                    if open
+                        && s.book
+                            .points
+                            .iter()
+                            .any(|p| p.id == s.selected && Run::of(p) == run)
+                    {
+                        s.select("");
+                    }
+                    s.pending = None;
+                });
+        }
+        header
+    }
+}
+
+pub fn key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
+    if s.note.is_some() {
+        return false;
+    }
+    match e.key {
+        Key::Escape if s.pending.is_some() => s.pending = None,
+        _ if s.pending.is_some() => return false,
+        Key::Command('f') => tx.focus("search", true),
+        Key::Command('n') => {
+            let Some(id) = s.history().selected.map(|p| p.id.clone()) else {
+                return false;
+            };
+            notes::begin(s, &id, tx);
+        }
+        Key::Escape if tx.text_focused() => {
+            s.query.clear();
+            s.select("");
+            tx.blur();
+        }
+        Key::Escape => {
+            s.filters = Default::default();
+            s.end_comparison();
+            s.hover = None;
+            s.focus_preview = None;
+            tx.blur();
+        }
+        Key::Up | Key::Down => {
+            let history = s.history();
+            let Some(current) = history.selected else {
+                return false;
+            };
+            let i = history
+                .visible
+                .iter()
+                .position(|p| p.id == current.id)
+                .unwrap();
+            let i = if e.key == Key::Up {
+                i.saturating_sub(1)
+            } else {
+                (i + 1).min(history.visible.len() - 1)
+            };
+            let id = history.visible[i].id.clone();
+            s.choose_endpoint(&id);
+            tx.focus(id.clone(), true);
+            tx.scroll_into_view(id);
+        }
+        _ => return false,
+    }
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{App, AppSpec, Job, toast, view};
+    use rune::{Env, Runtime};
+    use serde_json::json;
+    fn fixture() -> Runtime<State> {
+        sized_fixture((970., 760.), true)
+    }
+    fn sized_fixture(size: (f32, f32), dark: bool) -> Runtime<State> {
+        let mut rt = App::new(AppSpec {
+            on_key: Some(key),
+            poll: Some(toast::poll),
+            ..AppSpec::new("Campfire", size, State::default, view)
+        })
+        .headless_runtime(size, Env::new(dark, 1.));
+        for (id, seed, floor) in [("new", 1, 10), ("other", 2, 41), ("prior", 1, 9)] {
+            rt.state.book.points.push(Point{id:id.into(),name:"IRONCLAD.autosave".into(),date:0.,digest:String::new(),
+            state:json!({"seed":seed,"floor_num":floor,"current_health":60,"max_health":80,"gold":110,
+                "cards":[{"id":"Strike_R"},{"id":"Strike_R","upgrades":1},{"id":"Bludgeon"},{"id":"Inflame"}],
+                "relics":["Anchor","Ginger"]})});
+        }
+        rt
+    }
+    fn press(rt: &mut Runtime<State>, key: Key) {
+        rt.key(KeyEvent::from(key));
+        rt.frame(0.4);
+    }
+    fn click(rt: &mut Runtime<State>, key: &str) {
+        rt.try_click(key).unwrap();
+        rt.frame(0.4);
+    }
+    #[test]
+    fn comparison_never_crosses_profiles_or_ascensions() {
+        let mut rt = fixture();
+        rt.state.book.points[2].name = "1_IRONCLAD.autosave".into();
+        assert!(rt.state.previous("new").is_none());
+        assert_eq!(rt.state.history().groups.len(), 3);
+        rt.state.book.points[2].name = "IRONCLAD.autosave".into();
+        rt.state.book.points[2].state["ascension_level"] = json!(12);
+        assert!(rt.state.previous("new").is_none());
+        rt.state.book.points[2].state["ascension_level"] = json!(0);
+        rt.state.book.points[2].state["daily_date"] = json!(20261223);
+        assert!(rt.state.previous("new").is_none());
+    }
+    #[test]
+    fn delete_requires_confirmation_and_targets_expanded_archived_matches() {
+        let mut rt = fixture();
+        let root = std::env::temp_dir().join(format!("campfire-ui-delete-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let mut store = crate::Store::open(root.clone(), root.clone()).unwrap();
+        store.book = rt.state.book.clone();
+        store
+            .edit(
+                &["new".into(), "prior".into(), "other".into()],
+                Some("boss"),
+                Some(true),
+                false,
+            )
+            .unwrap();
+        rt.state.book = store.book.clone();
+        drop(store);
+        std::fs::remove_dir_all(root).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        rt.state.tx = Some(tx);
+        rt.frame(0.);
+        assert!(rt.find("delete-visible").is_none());
+        click(&mut rt, "bin");
+        click(&mut rt, "delete-visible");
+        let pending = rt.state.pending.as_ref().unwrap();
+        assert!(pending.delete && pending.question.contains("2 notes"));
+        assert_eq!(pending.ids, ["new", "prior"]);
+        click(&mut rt, "cancel");
+        assert!(rx.try_recv().is_err());
+        press(&mut rt, Key::Command('f'));
+        press(&mut rt, Key::Text("41".into()));
+        click(&mut rt, "delete-visible");
+        assert_eq!(rt.state.pending.as_ref().unwrap().ids, ["other"]);
+        assert!(rt.overflow_warnings().is_empty());
+        click(&mut rt, "confirm");
+        assert!(matches!(rx.try_recv(),Ok(Job::Delete(ids)) if ids==["other"]));
+    }
+    #[test]
+    fn adaptive_plot() {
+        for n in [2, 3, 40] {
+            let mut rt = sized_fixture((840., 560.), true);
+            rt.state.book.points[1].name = "THE_SILENT.autosave".into();
+            for i in 2..n {
+                let mut point = rt.state.book.points[0].clone();
+                point.id = format!("middle-{i}");
+                point.state["floor_num"] = json!(i);
+                rt.state.book.points.insert(1, point);
+            }
+            rt.state.book.points.last_mut().unwrap().state["gold"] = json!(200);
+            rt.state.start_comparison("new");
+            rt.state.select("prior");
+            rt.frame(0.4);
+            let end = format!("plot-point-{}", n - 1);
+            let (x, y) = rt.find("plot-point-0").unwrap();
+            let (x2, y2) = rt.find(&end).unwrap();
+            assert!(x2 - x > 430. && (y - y2).abs() < 1.);
+            assert!(rt.find("metric-relics").is_some());
+            click(&mut rt, "plot-gold");
+            assert!(rt.find(&end).unwrap().1 < rt.find("plot-point-0").unwrap().1);
+            if n > 2 {
+                click(&mut rt, "timeline");
+                assert!(rt.find("floor-list").is_some());
+                assert!(rt.find("metric-gold").is_some());
+            }
+            for w in rt.overflow_warnings() {
+                panic!("{}", w.message)
+            }
+            click(&mut rt, "swap-compare");
+            assert!(rt.find(&end).unwrap().1 > rt.find("plot-point-0").unwrap().1);
+            click(&mut rt, "pick-from");
+            click(&mut rt, "filter-Silent");
+            click(&mut rt, "other");
+            assert_eq!(rt.state.baseline.as_deref(), Some("other"));
+            rt.frame(0.);
+            rt.frame(0.4);
+            assert!(rt.find("different-runs").is_some());
+            assert!(rt.find("range-plot").is_none());
+        }
+    }
+    #[test]
+    fn choose_any_checkpoint_and_swap() {
+        for (size, dark) in [
+            ((840., 560.), true),
+            ((970., 690.), false),
+            ((1280., 840.), true),
+        ] {
+            let mut rt = sized_fixture(size, dark);
+            let other = &mut rt.state.book.points[1];
+            other.name = "1_THE_SILENT.autosave".into();
+            other.state["current_room"] = json!("TreasureRoomBoss");
+            other.state["floor_num"] = json!(10);
+            other.state["current_health"] = json!(41);
+            other.state["gold"] = json!(298);
+            other.state["cards"] = json!([{"id":"A Thousand Cuts","upgrades":1}]);
+            other.state["relics"] = json!(["Ring of the Snake"]);
+            rt.frame(0.);
+            click(&mut rt, "start-compare");
+            assert_eq!(rt.state.baseline.as_deref(), Some("new"));
+            assert!(rt.find("restore").is_none() && rt.find("swap-compare").is_none());
+            click(&mut rt, "filter-Silent");
+            click(&mut rt, "other");
+            assert_eq!(rt.state.selected, "other");
+            assert!(rt.find("metric-gold").is_some());
+            assert!(rt.find("diff-Deck-0").is_some());
+            assert!(rt.find("diff-Relics-0").is_some());
+            for w in rt.overflow_warnings() {
+                panic!("{}", w.message)
+            }
+            click(&mut rt, "swap-compare");
+            assert_eq!(rt.state.baseline.as_deref(), Some("other"));
+            assert_eq!(rt.state.selected, "new");
+            assert!(rt.find("restore").is_none());
+            press(&mut rt, Key::Escape);
+            assert!(rt.state.baseline.is_none());
+            assert!(rt.find("restore").is_some());
+        }
+    }
+    #[test]
+    #[ignore = "requires installed game"]
+    fn comparison_previews() {
+        let mut rt = sized_fixture((970., 850.), true);
+        let game = crate::paths().unwrap().1;
+        rt.state.names = crate::names::Names::load(&game);
+        rt.state.art.frames = crate::card_frame::Frames::load(&game.join("desktop-1.0.jar"));
+        rt.state.book.points[2].state["cards"] =
+            json!([{"id":"Strike_R"},{"id":"Strike_R"},{"id":"Bludgeon"}]);
+        rt.state.book.points[2].state["relics"] = json!(["Ginger"]);
+        rt.frame(0.);
+        click(&mut rt, "start-compare");
+        click(&mut rt, "prior");
+        for (key, part) in [
+            ("diff-Deck-0-from", "card-type"),
+            ("diff-Relics-0-from", "relic-tier"),
+        ] {
+            let (x, y) = rt.find(key).unwrap();
+            rt.pointer_move(x, y);
+            rt.frame(0.3);
+            assert!(rt.find(part).is_some(), "{key}");
+            rt.pointer_move(5., 10.);
+            rt.frame(0.2);
+        }
+    }
+
+    #[test]
+    fn groups_shortcuts_and_comparison() {
+        let mut rt = fixture();
+        rt.frame(0.);
+        assert_eq!(rt.state.history().groups.len(), 2);
+        assert!(rt.find("other").is_none());
+        assert_eq!(rt.state.previous("new").unwrap().id, "prior");
+        assert!(rt.state.previous("other").is_none());
+        click(&mut rt, "clear-visible");
+        assert_eq!(rt.state.pending.as_ref().unwrap().ids, ["new", "prior"]);
+        click(&mut rt, "cancel");
+        click(&mut rt, "run-other");
+        assert!(rt.find("other").is_some());
+        click(&mut rt, "run-other");
+        press(&mut rt, Key::Down);
+        assert_eq!(rt.state.selected, "prior");
+        press(&mut rt, Key::Up);
+        assert_eq!(rt.state.selected, "new");
+        press(&mut rt, Key::Command('n'));
+        assert!(rt.find("note-editor").is_some());
+        press(&mut rt, Key::Escape);
+        assert!(rt.state.note.is_none());
+        press(&mut rt, Key::Command('f'));
+        press(&mut rt, Key::Text("41".into()));
+        assert_eq!(rt.state.query.text, "41");
+        assert!(rt.find("other").is_some());
+        press(&mut rt, Key::Escape);
+        assert!(rt.state.query.text.is_empty());
+        rt.frame(0.5);
+        let (x, y) = rt.find("new").unwrap();
+        rt.secondary_down(x, y);
+        rt.secondary_up(x, y);
+        rt.frame(0.1);
+        rt.resolve_popup(Some("compare")).unwrap();
+        rt.frame(0.4);
+        assert!(rt.find("comparison").is_some());
+        assert!(rt.overflow_warnings().is_empty());
+        click(&mut rt, "end-compare");
+        assert!(rt.state.baseline.is_none());
+    }
+    #[test]
+    fn undo_recovers_every_archived_id() {
+        let mut rt = fixture();
+        let (tx, rx) = std::sync::mpsc::channel();
+        rt.state.tx = Some(tx);
+        rt.frame(0.);
+        rt.update(|s, tx| {
+            toast::show(
+                s,
+                tx,
+                Ok("2 checkpoints archived".into()),
+                vec!["new".into(), "prior".into()],
+            )
+        });
+        for _ in 0..30 {
+            rt.frame(0.1);
+        }
+        click(&mut rt, "undo-archive");
+        assert!(matches!(rx.try_recv(),Ok(Job::Recover(ids)) if ids==["new","prior"]));
+    }
+    #[test]
+    #[ignore = "requires installed game"]
+    fn filtered_last_row_matches_full_rows() {
+        let game = crate::paths().unwrap().1;
+        for (size, above) in [
+            ((970., 760.), "card-EmptyMind+-0"),
+            ((1100., 760.), "card-EmptyMind+-0"),
+            ((1280., 760.), "card-ForeignInfluence+-0"),
+        ] {
+            let mut rt = App::new(AppSpec::new("Campfire", size, State::default, view))
+                .headless_runtime(size, Env::new(true, 1.));
+            rt.state.names = crate::names::Names::load(&game);
+            let cards: Vec<_> = [
+                ("EmptyMind", 1),
+                ("ForeignInfluence", 0),
+                ("ForeignInfluence", 1),
+                ("MentalFortress", 1),
+                ("MentalFortress", 1),
+                ("Adaptation", 1),
+                ("Adaptation", 1),
+                ("TalkToTheHand", 1),
+                ("Tantrum", 1),
+                ("Strike_P", 0),
+            ]
+            .into_iter()
+            .map(|(id, upgrades)| json!({"id":id,"upgrades":upgrades}))
+            .collect();
+            rt.state.book.points.push(Point {
+                id:"watcher".into(),name:"WATCHER.autosave".into(),date:0.,digest:String::new(),
+                state:json!({"floor_num":34,"seed":1,"current_health":53,"max_health":72,"gold":371,"cards":cards,"relics":[]}),
+            });
+            rt.frame(0.);
+            click(&mut rt, "deck-uncommon");
+            rt.frame(0.5);
+            let [x, _, width, _] = rt.presented(above).unwrap().0;
+            let [last_x, _, last_width, _] = rt.presented("card-Tantrum+-0").unwrap().0;
+            assert_eq!(last_width, width, "{size:?}");
+            assert_eq!(last_x, x, "{size:?}");
+        }
+    }
+    #[test]
+    #[ignore = "requires installed game"]
+    fn filter_interactions() {
+        let mut rt = fixture();
+        let game = crate::paths().unwrap().1;
+        rt.state.names = crate::names::Names::load(&game);
+        for id in ["Anchor", "Ginger"] {
+            let path = rt.state.names.relic_info[id].path.clone();
+            rt.state.art.insert(
+                path.clone(),
+                crate::preview::load(&game.join("desktop-1.0.jar"), &path).unwrap(),
+            );
+        }
+        rt.frame(0.);
+        let basic = "card-Strike_R-0";
+        let rare = "card-Bludgeon-0";
+        let before = rt.presented(basic).unwrap().0;
+        let (x, y) = rt.find("deck-rare").unwrap();
+        rt.pointer_move(x, y);
+        rt.frame(0.4);
+        assert_eq!(rt.presented(basic).unwrap().0, before);
+        assert!(rt.presented(basic).unwrap().1 < 0.7);
+        assert_eq!(rt.presented(rare).unwrap().1, 1.);
+        click(&mut rt, "deck-rare");
+        assert!(rt.find(basic).is_none() && rt.find(rare).is_some());
+        click(&mut rt, "deck-rare");
+        assert!(rt.find(basic).is_some());
+        click(&mut rt, "deck-upgraded");
+        assert!(rt.find("card-Strike_R+-0").is_some() && rt.find(rare).is_none());
+        click(&mut rt, "relics-rare");
+        assert!(rt.find("relic-0-Anchor").is_none() && rt.find("relic-1-Ginger").is_some());
+        press(&mut rt, Key::Escape);
+        assert!(rt.find("relic-0-Anchor").is_some() && rt.find(basic).is_some());
+        click(&mut rt, "deck-rare");
+        click(&mut rt, "prior");
+        assert!(rt.find(basic).is_some());
+        assert!(rt.overflow_warnings().is_empty());
+    }
+}

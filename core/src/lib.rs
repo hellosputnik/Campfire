@@ -1,0 +1,808 @@
+use anyhow::{Context, Result, bail, ensure};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::{
+    collections::BTreeMap,
+    env, fs,
+    io::Write,
+    path::{Path, PathBuf},
+    process::Command,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+fn hash(data: &[u8]) -> String {
+    ring::digest::digest(&ring::digest::SHA256, data)
+        .as_ref()
+        .iter()
+        .map(|v| format!("{v:02x}"))
+        .collect()
+}
+fn valid(n: &str) -> bool {
+    let Some(s) = n.strip_suffix(".autosave") else {
+        return false;
+    };
+    let hero = match s.split_once('_') {
+        Some((a, b)) if !a.is_empty() && a.bytes().all(|v| v.is_ascii_digit()) => b,
+        _ => s,
+    };
+    matches!(hero, "IRONCLAD" | "THE_SILENT" | "DEFECT" | "WATCHER")
+}
+fn valid_id(id: &str) -> bool {
+    id.rsplit_once('-').is_some_and(|(name, digest)| {
+        valid(name) && digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit())
+    })
+}
+fn nonce() -> String {
+    format!(
+        "{}-{}",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    )
+}
+fn write(p: &Path, b: &[u8]) -> Result<()> {
+    let tmp = p.with_extension(format!("tmp-{}", nonce()));
+    let mut f = fs::File::create_new(&tmp)?;
+    let res = (|| -> Result<()> {
+        f.write_all(b)?;
+        f.sync_all()?;
+        drop(f);
+        fs::rename(&tmp, p)?;
+        Ok(())
+    })();
+    if res.is_err() {
+        let _ = fs::remove_file(tmp);
+    }
+    res
+}
+#[derive(Clone, Serialize, Deserialize, Debug)]
+pub struct Point {
+    pub id: String,
+    pub name: String,
+    pub date: f64,
+    pub digest: String,
+    pub state: Value,
+}
+impl Point {
+    pub fn verify(&self, b: &[u8]) -> Result<()> {
+        ensure!(
+            valid(&self.name)
+                && self.digest == hash(b)
+                && self.id == format!("{}-{}", self.name, self.digest),
+            "Invalid checkpoint identity or digest"
+        );
+        ensure!(
+            self.state["seed"].is_i64()
+                && self.state["floor_num"].is_number()
+                && self.state["cards"].is_array(),
+            "Incomplete state"
+        );
+        Ok(())
+    }
+    pub fn title(&self) -> String {
+        format!(
+            "{}   /   Floor {}",
+            self.name
+                .trim_end_matches(".autosave")
+                .replace("THE_SILENT", "Silent"),
+            self.state["floor_num"]
+        )
+    }
+    pub fn seed(&self) -> String {
+        let mut n = self.state["seed"].as_i64().unwrap_or(0) as u64;
+        let mut out = String::new();
+        loop {
+            out.insert(
+                0,
+                b"0123456789ABCDEFGHIJKLMNPQRSTUVWXYZ"[(n % 35) as usize] as char,
+            );
+            n /= 35;
+            if n == 0 {
+                return out;
+            }
+        }
+    }
+    pub fn when(&self) -> String {
+        time::OffsetDateTime::from_unix_timestamp(self.date as i64 + 978307200)
+            .ok()
+            .and_then(|d| {
+                d.format(time::macros::format_description!(
+                    "[year]-[month]-[day]  [hour]:[minute]:[second] UTC"
+                ))
+                .ok()
+            })
+            .unwrap_or_default()
+    }
+    pub fn room(&self) -> String {
+        let r = self.state["current_room"]
+            .as_str()
+            .unwrap_or("Room")
+            .rsplit('.')
+            .next()
+            .unwrap();
+        let kind = match r {
+            "MonsterRoom" => "Combat",
+            "MonsterRoomElite" => "Elite",
+            "MonsterRoomBoss" => "Boss",
+            "RestRoom" => "Campfire",
+            "ShopRoom" => "Shop",
+            "EventRoom" => "Event",
+            "TreasureRoom" => "Treasure",
+            _ => r,
+        };
+        format!(
+            "{}{}",
+            kind,
+            if self.state["post_combat"] == true {
+                " · After combat"
+            } else if r.starts_with("MonsterRoom") {
+                " · Before combat"
+            } else {
+                ""
+            }
+        )
+    }
+    pub fn cards(&self) -> Vec<String> {
+        self.state["cards"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|v| {
+                let id = v["title"]
+                    .as_str()
+                    .or_else(|| v["id"].as_str())
+                    .unwrap_or("?");
+                match v["upgrades"].as_i64().unwrap_or(0) {
+                    0 => id.into(),
+                    1 => format!("{id}+"),
+                    n => format!("{id}+{n}"),
+                }
+            })
+            .collect()
+    }
+}
+#[derive(Default, Clone, Serialize, Deserialize)]
+pub struct Tag {
+    pub label: String,
+    pub cleared: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    deleted: bool,
+}
+#[derive(Clone, Default)]
+pub struct Book {
+    pub points: Vec<Point>,
+    tags: BTreeMap<String, Tag>,
+}
+impl Book {
+    pub fn tag(&self, p: &Point) -> Tag {
+        self.tags.get(&p.id).cloned().unwrap_or_default()
+    }
+    pub fn matches(&self, p: &Point, q: &str, cleared: bool) -> bool {
+        let t = self.tag(p);
+        t.cleared == cleared
+            && (q.trim().is_empty()
+                || format!(
+                    "{} {} {} {} {} {}",
+                    p.title(),
+                    p.seed(),
+                    p.room(),
+                    t.label,
+                    p.cards().join(" "),
+                    p.state["relics"]
+                )
+                .to_lowercase()
+                .contains(&q.trim().to_lowercase()))
+    }
+}
+pub struct Store {
+    pub root: PathBuf,
+    pub game: PathBuf,
+    pub book: Book,
+    _lock: fs::File,
+}
+pub fn paths() -> Result<(PathBuf, PathBuf)> {
+    let base = if cfg!(windows) {
+        PathBuf::from(env::var_os("LOCALAPPDATA").context("LOCALAPPDATA missing")?)
+    } else {
+        PathBuf::from(env::var_os("HOME").context("HOME missing")?)
+            .join("Library/Application Support")
+    };
+    let root = env::var_os("CAMPFIRE_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| base.join("Campfire"));
+    let game = env::var_os("CAMPFIRE_GAME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            if cfg!(windows) {
+                PathBuf::from(
+                    env::var_os("ProgramFiles(x86)")
+                        .unwrap_or_else(|| "C:\\Program Files (x86)".into()),
+                )
+                .join("Steam/steamapps/common/SlayTheSpire")
+            } else {
+                base.join("Steam/steamapps/common/SlayTheSpire/SlayTheSpire.app/Contents/Resources")
+            }
+        });
+    Ok((root, game))
+}
+impl Store {
+    pub fn open(root: PathBuf, game: PathBuf) -> Result<Self> {
+        fs::create_dir_all(root.join("Checkpoints"))?;
+        let lock = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(root.join("session.lock"))?;
+        lock.try_lock().context("Campfire is already open")?;
+        let mut s = Self {
+            root,
+            game,
+            book: Book::default(),
+            _lock: lock,
+        };
+        let path = s.root.join("labels.json");
+        if path.try_exists()? {
+            s.book.tags = serde_json::from_slice(&fs::read(path)?)?
+        }
+        s.import(&s.root.join("Checkpoints"))?;
+        Ok(s)
+    }
+    pub fn import(&mut self, dir: &Path) -> Result<usize> {
+        let mut count = 0;
+        for f in fs::read_dir(dir)? {
+            let path = f?.path();
+            // Finish interrupted deletes only in our own checkpoint directory.
+            if dir == self.root.join("Checkpoints")
+                && matches!(
+                    path.extension().and_then(|v| v.to_str()),
+                    Some("json" | "save")
+                )
+                && let Some(id) = path.file_stem().and_then(|v| v.to_str())
+                && self.deleted(id)
+                && valid_id(id)
+            {
+                ensure!(
+                    fs::symlink_metadata(dir)?.is_dir(),
+                    "Invalid checkpoint directory"
+                );
+                fs::remove_file(&path)?;
+                continue;
+            }
+            if path.extension().is_none_or(|x| x != "json") {
+                continue;
+            }
+            let p: Point = serde_json::from_slice(&fs::read(&path)?)
+                .with_context(|| format!("Invalid index {path:?}"))?;
+            ensure!(
+                path.file_stem() == Some(p.id.as_ref()),
+                "Index filename mismatch"
+            );
+            if self.book.points.iter().any(|v| v.id == p.id) {
+                continue;
+            }
+            let data = fs::read(path.with_extension("save"))?;
+            p.verify(&data)?;
+            if dir != self.root.join("Checkpoints") {
+                self.persist(&p, &data)?;
+                // An explicit import can bring back a previously deleted checkpoint.
+                if self.deleted(&p.id) {
+                    let mut tags = self.book.tags.clone();
+                    tags.remove(&p.id);
+                    self.save_tags(tags)?;
+                }
+            }
+            self.book.points.push(p);
+            count += 1;
+        }
+        self.sort();
+        Ok(count)
+    }
+    fn sort(&mut self) {
+        self.book.points.sort_by(|a, b| b.date.total_cmp(&a.date))
+    }
+    fn persist(&self, p: &Point, b: &[u8]) -> Result<()> {
+        let a = self.root.join("Checkpoints");
+        write(&a.join(format!("{}.save", p.id)), b)?;
+        write(&a.join(format!("{}.json", p.id)), &serde_json::to_vec(p)?)
+    }
+    pub fn edit(
+        &mut self,
+        ids: &[String],
+        label: Option<&str>,
+        clear: Option<bool>,
+        protect: bool,
+    ) -> Result<usize> {
+        let mut tags = self.book.tags.clone();
+        let mut n = 0;
+        for id in ids {
+            ensure!(
+                self.book.points.iter().any(|p| p.id == *id),
+                "Unknown checkpoint"
+            );
+            let t = tags.entry(id.clone()).or_default();
+            if protect && !t.label.is_empty() {
+                continue;
+            }
+            if let Some(l) = label {
+                ensure!(
+                    l.chars().count() <= 100 && !l.chars().any(char::is_control),
+                    "Use up to 100 characters on one line"
+                );
+                t.label = l.trim().into()
+            }
+            if let Some(c) = clear {
+                t.cleared = c
+            }
+            n += 1;
+        }
+        self.save_tags(tags)?;
+        Ok(n)
+    }
+    fn save_tags(&mut self, tags: BTreeMap<String, Tag>) -> Result<()> {
+        write(
+            &self.root.join("labels.json"),
+            &serde_json::to_vec_pretty(&tags)?,
+        )?;
+        self.book.tags = tags;
+        Ok(())
+    }
+    fn deleted(&self, id: &str) -> bool {
+        self.book.tags.get(id).is_some_and(|t| t.deleted)
+    }
+    pub fn delete_archived(&mut self, ids: &[String]) -> Result<usize> {
+        let targets: std::collections::BTreeSet<_> = ids.iter().map(String::as_str).collect();
+        ensure!(
+            !targets.is_empty() && targets.len() == ids.len(),
+            "Invalid checkpoint selection"
+        );
+        let dir = self.root.join("Checkpoints");
+        ensure!(
+            fs::symlink_metadata(&dir)?.is_dir(),
+            "Invalid checkpoint directory"
+        );
+        let mut tags = self.book.tags.clone();
+        let mut files = Vec::new();
+        for id in &targets {
+            ensure!(
+                valid_id(id) && tags.get(*id).is_some_and(|t| t.cleared && !t.deleted),
+                "Only archived checkpoints can be deleted"
+            );
+            let p = self
+                .book
+                .points
+                .iter()
+                .find(|p| p.id == *id)
+                .context("Unknown checkpoint")?;
+            let index = dir.join(format!("{id}.json"));
+            let data = dir.join(format!("{id}.save"));
+            ensure!(
+                fs::symlink_metadata(&index)?.is_file() && fs::symlink_metadata(&data)?.is_file(),
+                "Invalid checkpoint files"
+            );
+            p.verify(&fs::read(&data)?)?;
+            files.extend([index, data]);
+            tags.insert(
+                p.id.clone(),
+                Tag {
+                    deleted: true,
+                    ..Tag::default()
+                },
+            );
+        }
+        // Commit the whole selection before removing either half of a file pair.
+        self.save_tags(tags)?;
+        self.book
+            .points
+            .retain(|p| !targets.contains(p.id.as_str()));
+        let mut failed = None;
+        for file in files {
+            if let Err(e) = fs::remove_file(file) {
+                failed = Some(e);
+            }
+        }
+        if let Some(e) = failed {
+            return Err(e).context("Checkpoints removed. Restart Campfire to retry file cleanup");
+        }
+        Ok(targets.len())
+    }
+    fn decode(&self, data: &[u8]) -> Result<Value> {
+        let scratch = self.root.join(nonce());
+        fs::create_dir(&scratch)?;
+        let res = (|| -> Result<Value> {
+            fs::write(scratch.join("run"), data)?;
+            fs::write(scratch.join("read.js"), include_str!("read.js"))?;
+            let jjs = env::var_os("CAMPFIRE_JJS")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| {
+                    self.game.join(if cfg!(windows) {
+                        "jre/bin/jjs.exe"
+                    } else {
+                        "jre/bin/jjs"
+                    })
+                });
+            let jar = self.game.join("desktop-1.0.jar");
+            ensure!(
+                jar.is_file(),
+                "Set CAMPFIRE_GAME to the folder containing desktop-1.0.jar"
+            );
+            let mut cmd = Command::new(jjs);
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                cmd.creation_flags(0x08000000);
+            }
+            let out = cmd
+                .current_dir(&scratch)
+                .arg("-J-Dfile.encoding=UTF-8")
+                .arg("-cp")
+                .arg(jar)
+                .arg("read.js")
+                .output()
+                .context("Cannot run Java 8 jjs. Set CAMPFIRE_JJS to the executable")?;
+            ensure!(
+                out.status.success(),
+                "Game could not read save: {}",
+                String::from_utf8_lossy(&out.stderr)
+                    .chars()
+                    .take(200)
+                    .collect::<String>()
+            );
+            Ok(serde_json::from_slice(&out.stdout)?)
+        })();
+        let _ = fs::remove_dir_all(scratch);
+        res
+    }
+    pub fn scan(&mut self) -> Result<usize> {
+        let mut n = 0;
+        let mut err = None;
+        for f in fs::read_dir(self.game.join("saves"))
+            .context("Cannot open saves folder. Check CAMPFIRE_GAME")?
+        {
+            let f = f?;
+            let file = f.file_name().to_string_lossy().into_owned();
+            let name = file.strip_suffix(".backUp").unwrap_or(&file);
+            if !valid(name) || !f.file_type()?.is_file() {
+                continue;
+            }
+            let m = f.metadata()?.modified()?;
+            if m.elapsed().unwrap_or_default().as_millis() < 200 {
+                continue;
+            }
+            let b = fs::read(f.path())?;
+            let digest = hash(&b);
+            let id = format!("{name}-{digest}");
+            if self.deleted(&id) || self.book.points.iter().any(|p| p.id == id) || b.is_empty() {
+                continue;
+            }
+            let state = match self.decode(&b) {
+                Ok(s) => s,
+                Err(e) => {
+                    err = Some(e);
+                    continue;
+                }
+            };
+            let p = Point {
+                id,
+                name: name.into(),
+                date: m.duration_since(UNIX_EPOCH)?.as_secs_f64() - 978307200.,
+                digest,
+                state,
+            };
+            p.verify(&b)?;
+            self.persist(&p, &b)?;
+            self.book.points.push(p);
+            n += 1;
+        }
+        if n > 0 {
+            self.sort()
+        }
+        if let Some(e) = err {
+            return Err(e);
+        }
+        Ok(n)
+    }
+    pub fn restore(&self, id: &str) -> Result<()> {
+        let p = self
+            .book
+            .points
+            .iter()
+            .find(|p| p.id == id)
+            .context("Unknown checkpoint")?;
+        let b = fs::read(self.root.join("Checkpoints").join(format!("{}.save", p.id)))?;
+        p.verify(&b)?;
+        let v = self.decode(&b)?;
+        ensure!(
+            v["seed"] == p.state["seed"] && v["floor_num"] == p.state["floor_num"],
+            "Checkpoint metadata mismatch"
+        );
+        replace(
+            &self.game.join("saves"),
+            &self.root.join("Before restore").join(nonce()),
+            &p.name,
+            &b,
+            closed,
+        )
+    }
+}
+fn closed() -> Result<()> {
+    #[cfg(windows)]
+    let out = Command::new("tasklist.exe")
+        .args(["/fo", "csv", "/nh"])
+        .output()?;
+    #[cfg(not(windows))]
+    let out = Command::new("/bin/ps")
+        .args(["-axo", "command="])
+        .output()?;
+    ensure!(
+        out.status.success() && !out.stdout.is_empty(),
+        "Could not check running games"
+    );
+    let data = String::from_utf8_lossy(&out.stdout)
+        .to_lowercase()
+        .replace(' ', "");
+    ensure!(
+        ![
+            "slaythespire",
+            "desktoplauncher",
+            "desktop-1.0.jar",
+            "javaw.exe",
+            "java.exe"
+        ]
+        .iter()
+        .any(|s| data.contains(s)),
+        "Quit Slay the Spire and Java processes before restoring"
+    );
+    Ok(())
+}
+fn prior(p: &Path) -> Result<Option<Vec<u8>>> {
+    match fs::symlink_metadata(p) {
+        Ok(m) => {
+            ensure!(m.is_file(), "Refusing non-file target");
+            Ok(Some(fs::read(p)?))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.into()),
+    }
+}
+fn replace(
+    dir: &Path,
+    undo: &Path,
+    name: &str,
+    b: &[u8],
+    check: impl Fn() -> Result<()>,
+) -> Result<()> {
+    ensure!(valid(name) && !b.is_empty(), "Invalid target");
+    check()?;
+    let paths = [dir.join(format!("{name}.backUp")), dir.join(name)];
+    let old = [prior(&paths[0])?, prior(&paths[1])?];
+    fs::create_dir_all(undo)?;
+    for (i, p) in paths.iter().enumerate() {
+        if let Some(v) = &old[i] {
+            write(&undo.join(p.file_name().unwrap()), v)?
+        }
+    }
+    let mut written = 0;
+    let result = (|| -> Result<()> {
+        for (i, p) in paths.iter().enumerate() {
+            check()?;
+            ensure!(prior(p)? == old[i], "Save changed during restore");
+            write(p, b)?;
+            written += 1;
+            ensure!(fs::read(p)? == b, "Write verification failed");
+        }
+        Ok(())
+    })();
+    if let Err(e) = result {
+        for i in (0..written).rev() {
+            if prior(&paths[i])?.as_deref() != Some(b) {
+                bail!("Concurrent change. Recovery copies in {undo:?}")
+            }
+            if let Some(v) = &old[i] {
+                write(&paths[i], v)?
+            } else {
+                fs::remove_file(&paths[i])?
+            }
+        }
+        return Err(e);
+    }
+    Ok(())
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+    pub(super) struct Temp(pub(super) PathBuf);
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+    pub(super) fn temp() -> Temp {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        let path = env::temp_dir().join(format!("campfire-test-{}-{id}", nonce()));
+        fs::create_dir(&path).unwrap();
+        Temp(path)
+    }
+    fn fixture(b: &[u8]) -> Point {
+        let name = "1_THE_SILENT.autosave".to_owned();
+        let digest = hash(b);
+        Point {
+            id: format!("{name}-{digest}"),
+            name,
+            digest,
+            date: 123.,
+            state: serde_json::json!({"floor_num":42,"seed":-56,"cards":[{"id":"Footwork","upgrades":1}]}),
+        }
+    }
+    #[test]
+    fn permanent_delete_is_scoped_and_survives_scanning() -> Result<()> {
+        let t = temp();
+        let mut store = Store::open(t.0.clone(), t.0.clone())?;
+        let mut ids = vec![];
+        for data in [b"one", b"two", b"new", b"old"] {
+            let p = fixture(data);
+            store.persist(&p, data)?;
+            ids.push(p.id.clone());
+            store.book.points.push(p);
+        }
+        store.edit(&ids[..3], Some("personal note"), Some(true), false)?;
+        let dir = t.0.join("Checkpoints");
+        let file = |i: usize, ext: &str| dir.join(format!("{}.{ext}", ids[i]));
+        let saves = t.0.join("saves");
+        let backups = t.0.join("Before restore");
+        fs::create_dir(&saves)?;
+        fs::create_dir(&backups)?;
+        for folder in [&saves, &backups] {
+            fs::write(folder.join("1_THE_SILENT.autosave"), b"one")?;
+            fs::write(folder.join("1_THE_SILENT.autosave.backUp"), b"two")?;
+        }
+        // Reject the entire request if even one ID belongs to History.
+        assert!(store.delete_archived(&ids).is_err());
+        assert!(store.delete_archived(&["../labels".to_owned()]).is_err());
+        assert!(file(0, "save").exists() && file(0, "json").exists());
+        assert_eq!(store.delete_archived(&ids[..2])?, 2);
+        for i in 0..2 {
+            assert!(!file(i, "json").exists() && !file(i, "save").exists());
+            assert!(store.book.tags[&ids[i]].label.is_empty());
+        }
+        drop(store);
+        // Simulate interruption between removing an index and its paired data.
+        fs::write(file(0, "save"), b"one")?;
+        let mut store = Store::open(t.0.clone(), t.0.clone())?;
+        assert!(!file(0, "save").exists());
+        assert_eq!(store.book.points.len(), 2);
+        assert_eq!(store.book.tags[&ids[2]].label, "personal note");
+        for folder in [&saves, &backups] {
+            assert_eq!(fs::read(folder.join("1_THE_SILENT.autosave"))?, b"one");
+            assert_eq!(
+                fs::read(folder.join("1_THE_SILENT.autosave.backUp"))?,
+                b"two"
+            );
+        }
+        std::thread::sleep(std::time::Duration::from_millis(225));
+        assert_eq!(store.scan()?, 0);
+        Ok(())
+    }
+    #[test]
+    fn filenames() {
+        assert!(valid("2_THE_SILENT.autosave"));
+        assert!(valid("DEFECT.autosave"));
+        for s in [
+            "../WATCHER.autosave",
+            "0_../DEFECT.autosave",
+            "WATCHER.autosave.backUp",
+            "FOO.autosave",
+        ] {
+            assert!(!valid(s))
+        }
+    }
+    #[test]
+    fn integrity() {
+        let p = fixture(b"original");
+        assert!(p.verify(b"original").is_ok());
+        assert!(p.verify(b"corrupt").is_err());
+        assert_eq!(p.cards(), ["Footwork+"])
+    }
+    #[test]
+    fn labels_survive_restart_and_bulk_clear() -> Result<()> {
+        let t = temp();
+        let mut s = Store::open(t.0.clone(), t.0.clone())?;
+        let mut ids = vec![];
+        for b in [b"one", b"two"] {
+            let p = fixture(b);
+            s.persist(&p, b)?;
+            ids.push(p.id.clone());
+            s.book.points.push(p)
+        }
+        s.edit(&ids[..1], Some("Boss thử"), None, false)?;
+        assert_eq!(s.edit(&ids, None, Some(true), true)?, 1);
+        drop(s);
+        let mut s = Store::open(t.0.clone(), t.0.clone())?;
+        assert!(
+            s.book
+                .points
+                .iter()
+                .any(|p| s.book.matches(p, "boss thử", false))
+        );
+        assert_eq!(
+            s.book
+                .points
+                .iter()
+                .filter(|p| s.book.matches(p, "footwork", true))
+                .count(),
+            1
+        );
+        s.edit(&ids, None, Some(false), false)?;
+        assert!(s.book.points.iter().all(|p| !s.book.tag(p).cleared));
+        s.edit(&ids[..1], Some(""), None, false)?;
+        assert_eq!(s.edit(&ids, None, Some(true), true)?, 2);
+        Ok(())
+    }
+    #[test]
+    fn rollback() -> Result<()> {
+        let t = temp();
+        let n = "IRONCLAD.autosave";
+        let backup = t.0.join(format!("{n}.backUp"));
+        fs::write(&backup, b"first")?;
+        let i = Cell::new(0);
+        assert!(
+            replace(&t.0, &t.0.join("undo"), n, b"new", || {
+                i.set(i.get() + 1);
+                ensure!(i.get() != 3, "Game reopened");
+                Ok(())
+            })
+            .is_err()
+        );
+        assert_eq!(fs::read(backup)?, b"first");
+        assert!(!t.0.join(n).exists());
+        Ok(())
+    }
+    #[test]
+    fn restore_and_backup() -> Result<()> {
+        let t = temp();
+        let n = "DEFECT.autosave";
+        fs::write(t.0.join(n), b"before")?;
+        let undo = t.0.join("undo");
+        replace(&t.0, &undo, n, b"after", || Ok(()))?;
+        assert_eq!(fs::read(undo.join(n))?, b"before");
+        for file in [n.to_string(), format!("{n}.backUp")] {
+            assert_eq!(fs::read(t.0.join(file))?, b"after")
+        }
+        Ok(())
+    }
+}
+
+#[test]
+#[ignore = "Requires CAMPFIRE_FIXTURE pointing to a WATCHER checkpoint and a local Steam install"]
+fn steam_round_trip() -> Result<()> {
+    let (_, game) = paths()?;
+    let temp = tests::temp();
+    let data = fs::read(env::var_os("CAMPFIRE_FIXTURE").context("Missing fixture")?)?;
+    let store = Store::open(temp.0.join("archive"), game)?;
+    let state = store.decode(&data)?;
+    let name = "WATCHER.autosave";
+    let digest = hash(&data);
+    let p = Point {
+        id: format!("{name}-{digest}"),
+        name: name.into(),
+        digest,
+        date: 1.,
+        state,
+    };
+    p.verify(&data)?;
+    store.persist(&p, &data)?;
+    let files = temp.0.join("copies");
+    fs::create_dir(&files)?;
+    fs::write(files.join(name), b"prior")?;
+    let backup = temp.0.join("backup");
+    replace(&files, &backup, name, &data, || Ok(()))?;
+    assert_eq!(fs::read(files.join(name))?, data);
+    assert_eq!(fs::read(files.join(format!("{name}.backUp")))?, data);
+    assert_eq!(fs::read(backup.join(name))?, b"prior");
+    Ok(())
+}

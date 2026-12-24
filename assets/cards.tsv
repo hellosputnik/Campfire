@@ -1,0 +1,379 @@
+A Thousand Cuts	green/power/a_thousand_cuts	2,,,1	2,,,2	rare
+Accuracy	green/power/accuracy	1,,,4	1,,,6	uncommon
+Acrobatics	green/skill/acrobatics	1,,,3	1,,,4	common
+Adaptation	purple/power/rushdown	1,,,2	0,,,2	uncommon
+Adrenaline	green/skill/adrenaline	0,,,	0,,,	rare
+After Image	green/power/after_image	1,,,	1,,,	rare
+Aggregate	blue/skill/aggregate	1,,,4	1,,,3	uncommon
+All For One	blue/attack/all_for_one	2,10,,	2,14,,	rare
+All Out Attack	green/attack/all_out_attack	1,10,,	1,14,,	uncommon
+Alpha	purple/skill/alpha	1,,,	1,,,	rare
+Amplify	blue/skill/amplify	1,,,1	1,,,2	rare
+Anger	red/attack/anger	0,6,,	0,8,,	common
+Apotheosis	colorless/skill/apotheosis	2,,,	1,,,	rare
+Armaments	red/skill/armaments	1,,5,	1,,5,	common
+AscendersBane	curse/ascenders_bane	-,,,	-,,,	curse
+Auto Shields	blue/skill/auto_shields	1,,11,	1,,15,	uncommon
+Backflip	green/skill/backflip	1,,5,	1,,8,	common
+Backstab	green/attack/backstab	0,11,,	0,15,,	uncommon
+Ball Lightning	blue/attack/ball_lightning	1,7,,1	1,10,,1	common
+Bandage Up	colorless/skill/bandage_up	0,,,4	0,,,6	uncommon
+Bane	green/attack/bane	1,7,,	1,10,,	common
+Barrage	blue/attack/barrage	1,4,,	1,6,,	common
+Barricade	red/power/barricade	3,,,	2,,,	rare
+Bash	red/attack/bash	2,8,,2	2,10,,3	basic
+Battle Trance	red/skill/battle_trance	0,,,3	0,,,4	uncommon
+BattleHymn	purple/power/battle_hymn	1,,,1	1,,,1	uncommon
+Beam Cell	blue/attack/beam_cell	0,3,,1	0,4,,2	common
+BecomeAlmighty	colorless/power/become_almighty	-,,,3	-,,,4	special
+Berserk	red/power/berserk	0,,,2	0,,,1	rare
+Beta	colorless/skill/beta	2,,,	1,,,	special
+Biased Cognition	blue/power/biased_cognition	1,,,4	1,,,5	rare
+Bite	colorless/attack/bite	1,7,,2	1,8,,3	special
+Blade Dance	green/skill/blade_dance	1,,,3	1,,,4	common
+Blasphemy	purple/skill/blasphemy	1,,,	1,,,	rare
+Blind	colorless/skill/blind	0,,,2	0,,,2	uncommon
+Blizzard	blue/attack/blizzard	1,0,,2	1,0,,3	uncommon
+Blood for Blood	red/attack/blood_for_blood	4,18,,	3,22,,	uncommon
+Bloodletting	red/skill/bloodletting	0,,,2	0,,,3	uncommon
+Bludgeon	red/attack/bludgeon	3,32,,	3,42,,	rare
+Blur	green/skill/blur	1,,5,	1,,8,	uncommon
+Body Slam	red/attack/body_slam	1,0,,	0,0,,	common
+BootSequence	blue/skill/boot_sequence	0,,10,	0,,13,	uncommon
+Bouncing Flask	green/skill/bouncing_flask	2,,,3	2,,,4	uncommon
+BowlingBash	purple/attack/bowling_bash	1,7,,	1,10,,	common
+Brilliance	purple/attack/brilliance	1,12,,0	1,16,,0	rare
+Brutality	red/power/brutality	0,,,	0,,,	rare
+Buffer	blue/power/buffer	2,,,1	2,,,2	rare
+Bullet Time	green/skill/bullet_time	3,,,	2,,,	rare
+Burn	status/burn	-,,,2	-,,,4	common
+Burning Pact	red/skill/burning_pact	1,,,2	1,,,3	uncommon
+Burst	green/skill/burst	1,,,1	1,,,2	rare
+Calculated Gamble	green/skill/calculated_gamble	0,,,	0,,,	uncommon
+Calm	colorless/skill/deep_breath	-,,,	-,,,	common
+Caltrops	green/power/caltrops	1,,,3	1,,,5	uncommon
+Capacitor	blue/power/capacitor	1,,,2	1,,,3	uncommon
+Carnage	red/attack/carnage	2,20,,	2,28,,	uncommon
+CarveReality	purple/attack/carve_reality	1,6,,	1,10,,	uncommon
+Catalyst	green/skill/catalyst	1,,,	1,,,	uncommon
+Chaos	blue/skill/chaos	1,,,1	1,,,2	uncommon
+Chill	blue/skill/chill	0,,,1	0,,,1	uncommon
+Choke	green/attack/choke	2,12,,3	2,12,,5	uncommon
+Chrysalis	colorless/skill/chrysalis	2,,,3	2,,,5	rare
+Clash	red/attack/clash	0,14,,	0,18,,	common
+ClearTheMind	purple/skill/tranquility	1,,,	0,,,	common
+Cleave	red/attack/cleave	1,8,,	1,11,,	common
+Cloak And Dagger	green/skill/cloak_and_dagger	1,,6,1	1,,6,2	common
+Clothesline	red/attack/clothesline	2,12,,2	2,14,,3	common
+Clumsy	curse/clumsy	-,,,	-,,,	curse
+Cold Snap	blue/attack/cold_snap	1,6,,1	1,9,,1	common
+Collect	purple/skill/collect	X,,,	X,,,	uncommon
+Combust	red/power/combust	1,,,5	1,,,7	uncommon
+Compile Driver	blue/attack/compile_driver	1,7,,1	1,10,,1	common
+Concentrate	green/skill/concentrate	0,,,3	0,,,2	uncommon
+Conclude	purple/attack/conclude	1,12,,	1,16,,	uncommon
+ConjureBlade	purple/skill/conjure_blade	X,,,	X,,,	rare
+Consecrate	purple/attack/consecrate	0,5,,	0,8,,	common
+Conserve Battery	blue/skill/charge_battery	1,,7,	1,,10,	common
+Consume	blue/skill/consume	2,,,2	2,,,3	uncommon
+Coolheaded	blue/skill/coolheaded	1,,,1	1,,,2	common
+Core Surge	blue/attack/core_surge	1,11,,1	1,15,,1	rare
+Corpse Explosion	green/skill/corpse_explosion	2,,,6	2,,,9	rare
+Corruption	red/power/corruption	3,,,3	2,,,3	rare
+Creative AI	blue/power/creative_ai	3,,,1	2,,,1	rare
+Crescendo	purple/skill/crescendo	1,,,	0,,,	common
+CrescentKick	red/attack/drop_kick	1,5,,	1,8,,	uncommon
+Crippling Poison	green/skill/crippling_poison	2,,,4	2,,,7	uncommon
+CrushJoints	purple/attack/crush_joints	1,8,,1	1,10,,2	common
+CurseOfTheBell	curse/curse_of_the_bell	-,,,	-,,,	curse
+CutThroughFate	purple/attack/cut_through_fate	1,7,,2	1,9,,3	common
+Dagger Spray	green/attack/dagger_spray	1,4,,	1,6,,	common
+Dagger Throw	green/attack/dagger_throw	1,9,,	1,12,,	common
+Dark Embrace	red/power/dark_embrace	2,,,	1,,,	uncommon
+Dark Shackles	colorless/skill/dark_shackles	0,,,9	0,,,15	uncommon
+Darkness	blue/skill/darkness	1,,,1	1,,,1	uncommon
+Dash	green/attack/dash	2,10,10,	2,13,13,	uncommon
+Dazed	status/dazed	-,,,	-,,,	common
+Deadly Poison	green/skill/deadly_poison	1,,,5	1,,,7	common
+Decay	curse/decay	-,,,	-,,,	curse
+DeceiveReality	purple/skill/deceive_reality	1,,4,	1,,7,	uncommon
+Deep Breath	colorless/skill/deep_breath	0,,,1	0,,,2	uncommon
+Defend_B	blue/skill/defend	1,,5,	1,,8,	basic
+Defend_G	green/skill/defend	1,,5,	1,,8,	basic
+Defend_P	purple/skill/defend	1,,5,	1,,8,	basic
+Defend_R	red/skill/defend	1,,5,	1,,8,	basic
+Deflect	green/skill/deflect	0,,4,	0,,7,	common
+Defragment	blue/power/defragment	1,,,1	1,,,2	uncommon
+Demon Form	red/power/demon_form	3,,,2	3,,,3	rare
+DeusExMachina	purple/skill/deus_ex_machina	-,,,2	-,,,3	rare
+DevaForm	purple/power/deva_form	3,,,1	3,,,1	rare
+Devotion	purple/power/devotion	1,,,2	1,,,3	rare
+Die Die Die	green/attack/die_die_die	1,13,,	1,17,,	rare
+Disarm	red/skill/disarm	1,,,2	1,,,3	uncommon
+Discovery	colorless/skill/discovery	1,,,	1,,,	uncommon
+Distraction	green/skill/distraction	1,,,	0,,,	uncommon
+Dodge and Roll	green/skill/dodge_and_roll	1,,4,	1,,6,	common
+Doom and Gloom	blue/attack/doom_and_gloom	2,10,,1	2,14,,1	uncommon
+Doppelganger	green/skill/doppelganger	X,,,	X,,,	rare
+Double Energy	blue/skill/double_energy	1,,,	0,,,	uncommon
+Double Tap	red/skill/double_tap	1,,,1	1,,,2	rare
+Doubt	curse/doubt	-,,,	-,,,	curse
+Dramatic Entrance	colorless/attack/dramatic_entrance	0,8,,	0,12,,	uncommon
+Dropkick	red/attack/drop_kick	1,5,,	1,8,,	uncommon
+Dual Wield	red/skill/dual_wield	1,,,1	1,,,2	uncommon
+Dualcast	blue/skill/dualcast	1,,,	0,,,	basic
+Echo Form	blue/power/echo_form	3,,,	3,,,	rare
+Electrodynamics	blue/power/electrodynamics	2,,,2	2,,,3	rare
+EmptyBody	purple/skill/empty_body	1,,7,	1,,10,	common
+EmptyFist	purple/attack/empty_fist	1,9,,	1,14,,	common
+EmptyMind	purple/skill/empty_mind	1,,,2	1,,,3	uncommon
+Endless Agony	green/attack/endless_agony	0,4,,	0,6,,	uncommon
+Enlightenment	colorless/skill/enlightenment	0,,,	0,,,	uncommon
+Entrench	red/skill/entrench	2,,,	1,,,	uncommon
+Envenom	green/power/envenom	2,,,	1,,,	rare
+Eruption	purple/attack/eruption	2,9,,	1,9,,	basic
+Escape Plan	green/skill/escape_plan	0,,3,	0,,5,	uncommon
+Establishment	purple/power/establishment	1,,,1	1,,,1	rare
+Evaluate	purple/skill/evaluate	1,,6,	1,,10,	common
+Eviscerate	green/attack/eviscerate	3,7,,	3,9,,	uncommon
+Evolve	red/power/evolve	1,,,1	1,,,2	uncommon
+Exhume	red/skill/exhume	1,,,	0,,,	rare
+Expertise	green/skill/expertise	1,,,6	1,,,7	uncommon
+Expunger	colorless/attack/expunger	1,9,,	1,15,,	special
+FTL	blue/attack/ftl	0,5,,3	0,6,,4	uncommon
+FameAndFortune	colorless/skill/fame_and_fortune	-,,,25	-,,,30	special
+Fasting2	purple/power/fasting	2,,,3	2,,,4	uncommon
+FearNoEvil	purple/attack/fear_no_evil	1,8,,	1,11,,	uncommon
+Feed	red/attack/feed	1,10,,3	1,12,,4	rare
+Feel No Pain	red/power/feel_no_pain	1,,,3	1,,,4	uncommon
+Fiend Fire	red/attack/fiend_fire	2,7,,	2,10,,	rare
+Finesse	colorless/skill/finesse	0,,2,	0,,4,	uncommon
+Finisher	green/attack/finisher	1,6,,	1,8,,	uncommon
+Fire Breathing	red/power/fire_breathing	1,,,6	1,,,10	uncommon
+Fission	blue/skill/fission	0,,,1	0,,,1	rare
+Flame Barrier	red/skill/flame_barrier	2,,12,4	2,,16,6	uncommon
+FlameMastery	red/power/inflame	2,,,2	2,,,3	uncommon
+Flash of Steel	colorless/attack/flash_of_steel	0,3,,	0,6,,	uncommon
+Flechettes	green/attack/flechettes	1,4,,	1,6,,	uncommon
+Flex	red/skill/flex	0,,,2	0,,,4	common
+Flow	green/power/after_image	3,,,	2,,,	uncommon
+FlurryOfBlows	purple/attack/flurry_of_blows	0,4,,	0,6,,	common
+Flying Knee	green/attack/flying_knee	1,8,,	1,11,,	common
+FlyingSleeves	purple/attack/flying_sleeves	1,4,,	1,6,,	common
+FollowUp	purple/attack/follow_up	1,7,,	1,11,,	common
+Footwork	green/power/footwork	1,,,2	1,,,3	uncommon
+Force Field	blue/skill/forcefield	4,,12,	4,,16,	uncommon
+ForeignInfluence	purple/skill/foreign_influence	0,,,	0,,,	uncommon
+Forethought	colorless/skill/forethought	0,,,	0,,,	uncommon
+Fusion	blue/skill/fusion	2,,,1	1,,,1	uncommon
+Gash	blue/attack/claw	0,3,,2	0,5,,2	common
+Genetic Algorithm	blue/skill/genetic_algorithm	1,,2,2	1,,2,3	uncommon
+Ghostly	colorless/skill/apparition	1,,,	1,,,	special
+Ghostly Armor	red/skill/ghostly_armor	1,,10,	1,,13,	uncommon
+Glacier	blue/skill/glacier	2,,7,2	2,,10,2	uncommon
+Glass Knife	green/attack/glass_knife	1,8,,	1,12,,	rare
+Go for the Eyes	blue/attack/go_for_the_eyes	0,3,,1	0,4,,2	common
+Good Instincts	colorless/skill/good_instincts	0,,6,	0,,9,	uncommon
+Grand Finale	green/attack/grand_finale	0,50,,	0,60,,	rare
+Halt	purple/skill/halt	0,,3,9	0,,4,14	common
+HandOfGreed	colorless/attack/hand_of_greed	2,20,,20	2,25,,25	rare
+Havoc	red/skill/havoc	1,,,	0,,,	common
+Headbutt	red/attack/headbutt	1,9,,	1,12,,	common
+Heatsinks	blue/power/heatsinks	1,,,1	1,,,2	uncommon
+Heavy Blade	red/attack/heavy_blade	2,14,,3	2,14,,5	common
+Heel Hook	green/attack/heel_hook	1,5,,	1,8,,	uncommon
+Hello World	blue/power/hello_world	1,,,	1,,,	uncommon
+Hemokinesis	red/attack/hemokinesis	1,15,,2	1,20,,2	uncommon
+Hologram	blue/skill/hologram	1,,3,	1,,5,	common
+Hyperbeam	blue/attack/hyper_beam	2,26,,3	2,34,,3	rare
+Immolate	red/attack/immolate	2,21,,	2,28,,	rare
+Impatience	colorless/skill/impatience	0,,,2	0,,,3	uncommon
+Impervious	red/skill/impervious	2,,30,	2,,40,	rare
+Indignation	purple/skill/indignation	1,,,3	1,,,5	uncommon
+Infernal Blade	red/skill/infernal_blade	1,,,	0,,,	uncommon
+Infinite Blades	green/power/infinite_blades	1,,,	1,,,	uncommon
+Inflame	red/power/inflame	1,,,2	1,,,3	uncommon
+Injury	curse/injury	-,,,	-,,,	curse
+InnerPeace	purple/skill/inner_peace	1,,,3	1,,,4	uncommon
+Insight	colorless/skill/insight	0,,,2	0,,,3	special
+Intimidate	red/skill/intimidate	0,,,1	0,,,2	uncommon
+Iron Wave	red/attack/iron_wave	1,5,5,	1,7,7,	common
+J.A.X.	colorless/skill/jax	0,,,2	0,,,3	special
+Jack Of All Trades	colorless/skill/jack_of_all_trades	0,,,1	0,,,2	uncommon
+Judgement	purple/skill/judgment	1,,,30	1,,,40	rare
+Juggernaut	red/power/juggernaut	2,,,5	2,,,7	rare
+JustLucky	purple/attack/just_lucky	0,3,2,1	0,4,3,2	common
+Leap	blue/skill/leap	1,,9,	1,,12,	common
+Leg Sweep	green/skill/leg_sweep	2,,11,2	2,,14,3	uncommon
+LessonLearned	purple/attack/lessons_learned	2,10,,	2,13,,	rare
+LikeWater	purple/power/like_water	1,,,5	1,,,7	uncommon
+Limit Break	red/skill/limit_break	1,,,	1,,,	rare
+LiveForever	colorless/power/live_forever	-,,,6	-,,,8	special
+Lockon	blue/attack/lock_on	1,8,,2	1,11,,3	uncommon
+Loop	blue/power/loop	1,,,1	1,,,2	uncommon
+Machine Learning	blue/power/machine_learning	1,,,1	1,,,1	rare
+Madness	colorless/skill/madness	1,,,	0,,,	uncommon
+Magnetism	colorless/power/magnetism	2,,,1	1,,,1	rare
+Malaise	green/skill/malaise	X,,,	X,,,	rare
+Master of Strategy	colorless/skill/master_of_strategy	0,,,3	0,,,4	rare
+MasterReality	purple/power/master_reality	1,,,3	1,,,5	uncommon
+Masterful Stab	green/attack/masterful_stab	0,12,,	0,16,,	uncommon
+Mayhem	colorless/power/mayhem	2,,,1	1,,,1	rare
+Meditate	purple/skill/meditate	1,,,1	1,,,2	uncommon
+Melter	blue/attack/melter	1,10,,	1,14,,	uncommon
+MentalFortress	purple/power/mental_fortress	1,,,4	1,,,6	uncommon
+Metallicize	red/power/metallicize	1,,,3	1,,,4	uncommon
+Metamorphosis	colorless/skill/metamorphosis	2,,,3	2,,,5	rare
+Meteor Strike	blue/attack/meteor_strike	5,24,,3	5,30,,3	rare
+Mind Blast	colorless/attack/mind_blast	2,0,,	1,0,,	uncommon
+Miracle	colorless/skill/miracle	0,,,	0,,,	special
+Multi-Cast	blue/skill/multicast	X,,,	X,,,	rare
+Necronomicurse	curse/necronomicurse	-,,,	-,,,	curse
+Neutralize	green/attack/neutralize	0,3,,1	0,4,,2	basic
+Night Terror	green/skill/nightmare	3,,,3	2,,,3	rare
+Nirvana	purple/power/nirvana	1,,,3	1,,,4	uncommon
+Normality	curse/normality	-,,,	-,,,	curse
+Noxious Fumes	green/power/noxious_fumes	1,,,2	1,,,3	uncommon
+Offering	red/skill/offering	0,,,3	0,,,5	rare
+Omega	colorless/power/omega	3,,,50	3,,,60	special
+Omniscience	purple/skill/omniscience	4,,,2	3,,,2	rare
+Outmaneuver	green/skill/outmaneuver	1,,,	1,,,	common
+Pain	curse/pain	-,,,	-,,,	curse
+PalmThatRestrains	red/attack/clothesline	2,8,,3	2,10,,4	common
+Panacea	colorless/skill/panacea	0,,,1	0,,,2	uncommon
+Panache	colorless/power/panache	0,,,10	0,,,14	rare
+PanicButton	colorless/skill/panic_button	0,,30,2	0,,40,2	uncommon
+Parasite	curse/parasite	-,,,	-,,,	curse
+PathToVictory	purple/skill/pressure_points	1,,,8	1,,,11	common
+Perfected Strike	red/attack/perfected_strike	2,6,,2	2,6,,3	common
+Perseverance	purple/skill/perseverance	1,,5,2	1,,7,3	uncommon
+Phantasmal Killer	green/skill/phantasmal_killer	1,,,	0,,,	rare
+PiercingWail	green/skill/piercing_wail	1,,,6	1,,,8	common
+Poisoned Stab	green/attack/poisoned_stab	1,6,,3	1,8,,4	common
+Pommel Strike	red/attack/pommel_strike	1,9,,1	1,10,,2	common
+Power Through	red/skill/power_through	1,,15,	1,,20,	uncommon
+Pray	purple/skill/pray	1,,,3	1,,,4	uncommon
+Predator	green/attack/predator	2,15,,	2,20,,	uncommon
+Prepared	green/skill/prepared	0,,,1	0,,,2	common
+Pride	curse/pride	1,,,	1,,,	curse
+Prostrate	purple/skill/prostrate	0,,4,2	0,,4,3	common
+Protect	purple/skill/protect	2,,12,	2,,16,	common
+Pummel	red/attack/pummel	1,2,,4	1,2,,5	uncommon
+Purity	colorless/skill/purity	0,,,3	0,,,5	uncommon
+Quick Slash	green/attack/quick_slash	1,8,,	1,12,,	common
+Rage	red/skill/rage	0,,,3	0,,,5	uncommon
+Ragnarok	purple/attack/ragnarok	3,5,,5	3,6,,6	rare
+Rainbow	blue/skill/rainbow	2,,,	2,,,	rare
+Rampage	red/attack/rampage	1,8,,5	1,8,,8	uncommon
+ReachHeaven	purple/attack/reach_heaven	2,10,,	2,15,,	uncommon
+Reaper	red/attack/reaper	2,4,,	2,5,,	rare
+Reboot	blue/skill/reboot	0,,,4	0,,,6	rare
+Rebound	blue/attack/rebound	1,9,,	1,12,,	common
+Reckless Charge	red/attack/reckless_charge	0,7,,	0,10,,	uncommon
+Recycle	blue/skill/recycle	1,,,	0,,,	uncommon
+Redo	blue/skill/recursion	1,,,	0,,,	common
+Reflex	green/skill/reflex	-,,,2	-,,,3	uncommon
+Regret	curse/regret	-,,,	-,,,	curse
+Reinforced Body	blue/skill/reinforced_body	X,,7,	X,,9,	uncommon
+Reprogram	blue/skill/reprogram	1,,,1	1,,,2	uncommon
+Retribution	red/power/demon_form	1,,,3	1,,,5	uncommon
+Riddle With Holes	green/attack/riddle_with_holes	2,3,,	2,4,,	uncommon
+Rip and Tear	blue/attack/rip_and_tear	1,7,,2	1,9,,2	uncommon
+RitualDagger	colorless/attack/ritual_dagger	1,3,,3	1,3,,5	special
+Rupture	red/power/rupture	1,,,1	1,,,2	uncommon
+Sadistic Nature	colorless/power/sadistic_nature	0,,,5	0,,,7	rare
+Safety	colorless/skill/safety	1,,12,	1,,16,	special
+Sanctity	purple/skill/sanctity	1,,6,2	1,,9,2	uncommon
+SandsOfTime	purple/attack/sands_of_time	4,20,,	4,26,,	uncommon
+SashWhip	purple/attack/sash_whip	1,8,,1	1,10,,2	common
+Scrape	blue/attack/scrape	1,7,,4	1,10,,5	uncommon
+Scrawl	purple/skill/scrawl	1,,,	0,,,	rare
+Searing Blow	red/attack/searing_blow	2,12,,	2,12,,	uncommon
+Second Wind	red/skill/second_wind	1,,5,	1,,7,	uncommon
+Secret Technique	colorless/skill/secret_technique	0,,,	0,,,	rare
+Secret Weapon	colorless/skill/secret_weapon	0,,,	0,,,	rare
+Seeing Red	red/skill/seeing_red	1,,,	0,,,	uncommon
+Seek	blue/skill/seek	0,,,1	0,,,2	rare
+Self Repair	blue/power/self_repair	1,,,7	1,,,10	uncommon
+Sentinel	red/skill/sentinel	1,,5,	1,,8,	uncommon
+Setup	green/skill/setup	1,,,	0,,,	uncommon
+Sever Soul	red/attack/sever_soul	2,16,,	2,22,,	uncommon
+Shame	curse/shame	-,,,	-,,,	curse
+Shiv	colorless/attack/shiv	0,4,,	0,6,,	special
+Shockwave	red/skill/shockwave	2,,,3	2,,,5	uncommon
+Shrug It Off	red/skill/shrug_it_off	1,,8,	1,,11,	common
+SignatureMove	purple/attack/signature_move	2,30,,	2,40,,	uncommon
+Skewer	green/attack/skewer	X,7,,	X,10,,	uncommon
+Skim	blue/skill/skim	1,,,3	1,,,4	uncommon
+Slice	green/attack/slice	0,6,,	0,9,,	common
+Slimed	status/slimed	1,,,	1,,,	common
+Smite	colorless/attack/smite	1,12,,	1,16,,	special
+SpiritShield	purple/skill/spirit_shield	2,,,3	2,,,4	rare
+Spot Weakness	red/skill/spot_weakness	1,,,3	1,,,4	uncommon
+Stack	blue/skill/stack	1,,0,	1,,3,	common
+Static Discharge	blue/power/static_discharge	1,,,1	1,,,2	uncommon
+Steam	blue/skill/steam_barrier	0,,6,	0,,8,	common
+Steam Power	blue/skill/overclock	0,,,2	0,,,3	uncommon
+Storm	blue/power/storm	1,,,1	1,,,1	uncommon
+Storm of Steel	green/skill/storm_of_steel	1,,,	1,,,	rare
+Streamline	blue/attack/streamline	2,15,,1	2,20,,1	common
+Strike_B	blue/attack/strike	1,6,,	1,9,,	basic
+Strike_G	green/attack/strike	1,6,,	1,9,,	basic
+Strike_P	purple/attack/strike	1,6,,	1,9,,	basic
+Strike_R	red/attack/strike	1,6,,	1,9,,	basic
+Study	purple/power/study	2,,,1	1,,,1	uncommon
+Sucker Punch	green/attack/sucker_punch	1,7,,1	1,9,,2	common
+Sunder	blue/attack/sunder	3,24,,	3,32,,	uncommon
+Survivor	green/skill/survivor	1,,8,	1,,11,	basic
+Sweeping Beam	blue/attack/sweeping_beam	1,6,,1	1,9,,1	common
+Swift Strike	colorless/attack/swift_strike	0,7,,	0,10,,	uncommon
+Swipe	red/attack/cleave	2,14,,	2,18,,	common
+Swivel	purple/skill/swivel	2,,8,	2,,11,	uncommon
+Sword Boomerang	red/attack/sword_boomerang	1,3,,3	1,3,,4	common
+Tactician	green/skill/tactician	-,,,1	-,,,2	uncommon
+TalkToTheHand	purple/attack/talk_to_the_hand	1,5,,2	1,7,,3	uncommon
+Tantrum	purple/attack/tantrum	1,3,,3	1,3,,4	uncommon
+Tempest	blue/skill/tempest	X,,,	X,,,	uncommon
+Terror	green/skill/terror	1,,,	0,,,	uncommon
+The Bomb	colorless/skill/the_bomb	2,,,40	2,,,50	rare
+Thinking Ahead	colorless/skill/thinking_ahead	0,,,	0,,,	rare
+ThirdEye	purple/skill/third_eye	1,,7,3	1,,9,5	common
+ThroughViolence	colorless/attack/through_violence	0,20,,	0,30,,	special
+Thunder Strike	blue/attack/thunder_strike	3,7,,0	3,9,,0	rare
+Thunderclap	red/attack/thunder_clap	1,4,,	1,7,,	common
+Tools of the Trade	green/power/tools_of_the_trade	1,,,	0,,,	rare
+Transmutation	colorless/skill/transmutation	X,,,	X,,,	rare
+Trip	colorless/skill/trip	0,,,2	0,,,2	uncommon
+True Grit	red/skill/true_grit	1,,7,	1,,9,	common
+Turbo	blue/skill/turbo	0,,,2	0,,,3	common
+Twin Strike	red/attack/twin_strike	1,5,,	1,7,,	common
+Underhanded Strike	green/attack/sneaky_strike	2,12,,	2,16,,	common
+Undo	blue/skill/equilibrium	2,,13,1	2,,16,1	uncommon
+Unload	green/attack/unload	1,14,,	1,18,,	rare
+Unraveling	purple/skill/unraveling	2,,,	1,,,	rare
+Uppercut	red/attack/uppercut	2,13,,1	2,13,,2	uncommon
+Vault	purple/skill/vault	3,,,	2,,,	rare
+Vengeance	purple/skill/simmering_fury	1,,,2	1,,,3	uncommon
+Venomology	green/skill/alchemize	1,,,	0,,,	rare
+Vigilance	purple/skill/vigilance	2,,8,	2,,12,	basic
+Violence	colorless/skill/violence	0,,,3	0,,,4	rare
+Void	status/void	-,,,	-,,,	common
+Wallop	purple/attack/wallop	2,9,,	2,12,,	uncommon
+Warcry	red/skill/warcry	0,,,1	0,,,2	common
+WaveOfTheHand	purple/skill/wave_of_the_hand	1,,,1	1,,,2	uncommon
+Weave	purple/attack/weave	0,4,,	0,6,,	uncommon
+Well Laid Plans	green/power/well_laid_plans	1,,,1	1,,,2	uncommon
+WheelKick	purple/attack/wheel_kick	2,15,,2	2,20,,2	uncommon
+Whirlwind	red/attack/whirlwind	X,5,,	X,8,,	uncommon
+White Noise	blue/skill/white_noise	1,,,	0,,,	uncommon
+Wild Strike	red/attack/wild_strike	1,12,,	1,17,,	common
+WindmillStrike	purple/attack/windmill_strike	2,7,,4	2,10,,5	uncommon
+Wireheading	purple/power/foresight	1,,,3	1,,,4	uncommon
+Wish	purple/skill/wish	3,3,6,25	3,4,8,30	rare
+Worship	purple/skill/worship	2,,,5	2,,,5	uncommon
+Wound	status/wound	-,,,	-,,,	common
+Wraith Form v2	green/power/wraith_form	3,,,2	3,,,3	rare
+Wrath	red/attack/sword_boomerang	1,6,,	1,9,,	common
+WreathOfFlame	purple/skill/wreathe_of_flame	1,,,5	1,,,8	uncommon
+Writhe	curse/writhe	-,,,	-,,,	curse
+Zap	blue/skill/zap	1,,,1	0,,,1	basic

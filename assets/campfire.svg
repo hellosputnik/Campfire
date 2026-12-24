@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="1024" height="1024">
+  <defs>
+    <linearGradient id="fire" x1="0.4" y1="0" x2="0.6" y2="1">
+      <stop stop-color="#ffd65a"/><stop offset=".32" stop-color="#ff9124"/><stop offset=".72" stop-color="#fa4714"/><stop offset="1" stop-color="#ab1c16"/>
+    </linearGradient>
+    <linearGradient id="blaze" x1=".45" y1="0" x2=".55" y2="1">
+      <stop stop-color="#fff582"/><stop offset=".55" stop-color="#ffcc27"/><stop offset="1" stop-color="#ff7612"/>
+    </linearGradient>
+    <linearGradient id="bark" x1=".5" y1="0" x2=".5" y2="1">
+      <stop stop-color="#ffad54"/><stop offset=".25" stop-color="#c85a28"/><stop offset=".55" stop-color="#7a301d"/><stop offset="1" stop-color="#35191b"/>
+    </linearGradient>
+    <radialGradient id="glow"><stop stop-color="#ff7300" stop-opacity=".85"/><stop offset="1" stop-color="#fc4900" stop-opacity="0"/></radialGradient>
+  </defs>
+  <ellipse cx="64" cy="74" rx="63" ry="54" fill="url(#glow)"/>
+  <ellipse cx="64" cy="112" rx="55" ry="10" fill="#180d0a" opacity=".58"/>
+  <!-- The back log catches the fire along its upper edge. -->
+  <g transform="rotate(19 64 96)">
+    <path fill="url(#bark)" stroke="#35181a" stroke-width="3" d="M14 84L58 83 63 86 71 83 112 84V109L15 108Q1 100 14 84Z"/>
+    <path fill="#57241b" d="M11 97L32 91 23 97 64 94 50 100 13 103ZM77 93L107 88 99 93 114 94 110 100 91 102 96 98 71 100Z"/>
+    <path fill="#ffbf68" d="M12 86L40 84 21 89 18 93ZM81 86L111 85 97 89Z"/>
+    <ellipse cx="111" cy="96" rx="11" ry="13" fill="#e79a54" stroke="#3a1916" stroke-width="3"/>
+    <path d="M108 105C97 95 113 79 117 95S103 105 109 94L113 92 112 98" stroke="#974223" stroke-width="2.7" fill="none"/>
+  </g>
+  <!-- Flame silhouette, curled tips and white-hot core. -->
+  <path fill="url(#fire)" d="M36 91C14 74 31 60 19 43 35 47 36 57 41 57 34 32 65 25 54 2 74 10 91 32 80 52 93 45 96 35 92 26 117 47 94 60 103 67L112 55C115 82 89 98 67 101Z"/>
+  <path fill="#ff5420" d="M55 46Q74 31 61 10 84 28 70 53L54 63Z"/>
+  <path fill="url(#blaze)" d="M44 92Q28 81 30 62L44 74C40 46 67 44 64 23 82 47 60 50 73 68 77 53 92 56 96 44 98 64 86 65 93 76L101 70Q96 91 70 98Z"/>
+  <path fill="#fff3a3" d="M55 92Q41 81 50 63L56 74Q56 59 68 49C64 66 79 67 74 82Q83 78 84 68 93 86 72 95Z"/>
+  <path fill="#fffce3" d="M59 92Q55 84 64 71L68 82 73 86 70 93Z"/>
+  <path fill="#ff9e24" d="M35 38Q25 29 38 17L39 29ZM87 21Q80 16 86 6L90 14ZM17 68L11 62 12 56 18 60Z"/>
+  <path fill="#ffe883" d="M103 22L108 15 109 21 105 26ZM46 14L43 9 47 6 49 10ZM13 38L10 31 16 34 17 39Z"/>
+  <g transform="rotate(-19 64 100)">
+    <path fill="url(#bark)" stroke="#381914" stroke-width="3" d="M17 85L44 85 48 87 57 84 113 86Q130 94 117 112L74 113 68 110 61 112 16 113Z"/>
+    <path fill="#ffb153" d="M15 86L44 85 48 88 65 85 110 87 89 90 67 89 45 93 38 90 15 93Z"/>
+    <path fill="#4e2216" d="M25 99L65 93 53 99 86 96 104 91 115 94 91 99 68 100 60 106 52 103 23 110Z"/>
+    <path fill="#ad4b21" d="M24 102L57 97 47 101ZM68 108L96 101 114 100 101 104Z"/>
+    <path fill="#ffc975" stroke="#391815" stroke-width="3.4" d="M7 90Q14 81 23 87L29 96 27 107Q18 120 8 111L4 101Z"/>
+    <path fill="none" stroke="#a04b27" stroke-width="2.8" stroke-linecap="round" d="M21 106C12 117 4 95 15 91 25 87 27 105 17 105 11 105 14 95 19 98L18 100"/>
+    <path fill="#672917" d="M24 87L21 98 28 91ZM6 108L13 105 8 111Z"/>
+  </g>
+</svg>

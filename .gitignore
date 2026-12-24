@@ -1,0 +1,14 @@
+/dist/
+/target/
+/core/target/
+.DS_Store
+/bin/
+.env
+.env.*
+*.save
+*.autosave
+*.backUp
+/Checkpoints/
+/Before restore/
+/labels.json
+/session.lock

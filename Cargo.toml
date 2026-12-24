@@ -1,0 +1,12 @@
+[package]
+name="campfire"
+version="0.1.0"
+edition="2024"
+
+[dependencies]
+campfire-core={path="core"}
+rune={git="https://github.com/anomalyco/rune",rev="080b6271e3f0d3e15b2d7c0a718265217a6a8084"}
+anyhow="1"
+serde_json="1"
+rune-jpeg={git="https://github.com/anomalyco/rune",rev="080b6271e3f0d3e15b2d7c0a718265217a6a8084",default-features=false}
+rune-image={git="https://github.com/anomalyco/rune",rev="080b6271e3f0d3e15b2d7c0a718265217a6a8084"}

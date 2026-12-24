@@ -1,0 +1,44 @@
+name: Build Campfire
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: Windows-x64
+          - os: macos-15
+            platform: macOS-arm64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: rustup update stable --no-self-update
+      - run: rustup default stable
+      - name: Build Windows executable
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: call build-windows.cmd
+      - name: Package Windows executable
+        if: runner.os == 'Windows'
+        run: Compress-Archive dist/Campfire.exe dist/Campfire-Windows-x64.zip
+      - name: Build and package macOS app
+        if: runner.os == 'macOS'
+        run: |
+          bash build-mac.command
+          lipo dist/Campfire.app/Contents/MacOS/Campfire -verify_arch arm64
+          codesign --verify --strict dist/Campfire.app
+          ditto -c -k --keepParent dist/Campfire.app dist/Campfire-macOS-arm64.zip
+      - uses: actions/upload-artifact@v6
+        with:
+          name: Campfire-${{ matrix.platform }}
+          path: dist/Campfire-${{ matrix.platform }}.zip
+          if-no-files-found: error
