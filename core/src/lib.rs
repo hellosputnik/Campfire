@@ -198,11 +198,13 @@ impl Book {
 }
 pub struct Store {
     pub root: PathBuf,
-    pub game: PathBuf,
+    pub game: Option<PathBuf>,
     pub book: Book,
     _lock: fs::File,
+    last_search: std::time::Instant,
 }
-pub fn paths() -> Result<(PathBuf, PathBuf)> {
+pub mod installation;
+pub fn archive_root() -> Result<PathBuf> {
     let base = if cfg!(windows) {
         PathBuf::from(env::var_os("LOCALAPPDATA").context("LOCALAPPDATA missing")?)
     } else {
@@ -212,23 +214,40 @@ pub fn paths() -> Result<(PathBuf, PathBuf)> {
     let root = env::var_os("CAMPFIRE_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| base.join("Campfire"));
-    let game = env::var_os("CAMPFIRE_GAME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            if cfg!(windows) {
-                PathBuf::from(
-                    env::var_os("ProgramFiles(x86)")
-                        .unwrap_or_else(|| "C:\\Program Files (x86)".into()),
-                )
-                .join("Steam/steamapps/common/SlayTheSpire")
-            } else {
-                base.join("Steam/steamapps/common/SlayTheSpire/SlayTheSpire.app/Contents/Resources")
-            }
-        });
+    Ok(root)
+}
+
+pub fn paths() -> Result<(PathBuf, PathBuf)> {
+    let root = archive_root()?;
+    let game = installation::discover(&root).context("Could not find Slay the Spire")?;
     Ok((root, game))
 }
 impl Store {
-    pub fn open(root: PathBuf, game: PathBuf) -> Result<Self> {
+    pub fn open_default() -> Result<Self> {
+        let root = archive_root()?;
+        let game = installation::discover(&root);
+        Self::open(root, game)
+    }
+    /// Called by both watchers. Refresh the desktop artwork only on a transition.
+    pub fn refresh_installation(&mut self) -> bool {
+        match self.game.as_deref() {
+            Some(dir) if installation::valid(dir) => return false,
+            None if self.last_search.elapsed() < std::time::Duration::from_secs(10) => {
+                return false;
+            }
+            _ => (),
+        }
+        self.last_search = std::time::Instant::now();
+        let previous = self.game.take();
+        self.game = installation::discover(&self.root);
+        previous != self.game
+    }
+    fn game_dir(&self) -> Result<&Path> {
+        self.game
+            .as_deref()
+            .context("Could not find Slay the Spire. Choose File → Locate Game… in Campfire.")
+    }
+    pub fn open(root: PathBuf, game: impl Into<Option<PathBuf>>) -> Result<Self> {
         fs::create_dir_all(root.join("Checkpoints"))?;
         let lock = fs::OpenOptions::new()
             .read(true)
@@ -239,9 +258,10 @@ impl Store {
         lock.try_lock().context("Campfire is already open")?;
         let mut s = Self {
             root,
-            game,
+            game: game.into(),
             book: Book::default(),
             _lock: lock,
+            last_search: std::time::Instant::now(),
         };
         let path = s.root.join("labels.json");
         if path.try_exists()? {
@@ -414,19 +434,16 @@ impl Store {
         let res = (|| -> Result<Value> {
             fs::write(scratch.join("run"), data)?;
             fs::write(scratch.join("read.js"), include_str!("read.js"))?;
-            let jjs = env::var_os("CAMPFIRE_JJS")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| {
-                    self.game.join(if cfg!(windows) {
-                        "jre/bin/jjs.exe"
-                    } else {
-                        "jre/bin/jjs"
-                    })
-                });
-            let jar = self.game.join("desktop-1.0.jar");
+            let game = self.game_dir()?;
+            let jjs = game.join(if cfg!(windows) {
+                "jre/bin/jjs.exe"
+            } else {
+                "jre/bin/jjs"
+            });
+            let jar = game.join("desktop-1.0.jar");
             ensure!(
                 jar.is_file(),
-                "Set CAMPFIRE_GAME to the folder containing desktop-1.0.jar"
+                "Game files are missing. Choose File → Locate Game… in Campfire."
             );
             let mut cmd = Command::new(jjs);
             #[cfg(windows)]
@@ -441,7 +458,7 @@ impl Store {
                 .arg(jar)
                 .arg("read.js")
                 .output()
-                .context("Cannot run Java 8 jjs. Set CAMPFIRE_JJS to the executable")?;
+                .context("Could not start the game’s bundled Java runtime. Verify Slay the Spire’s files in Steam.")?;
             ensure!(
                 out.status.success(),
                 "Game could not read save: {}",
@@ -458,9 +475,12 @@ impl Store {
     pub fn scan(&mut self) -> Result<usize> {
         let mut n = 0;
         let mut err = None;
-        for f in fs::read_dir(self.game.join("saves"))
-            .context("Cannot open saves folder. Check CAMPFIRE_GAME")?
-        {
+        let saves = self.game_dir()?.join("saves");
+        // A fresh Steam install can have no saves until the first run.
+        if !saves.try_exists()? && self.game_dir()?.join("desktop-1.0.jar").is_file() {
+            return Ok(0);
+        }
+        for f in fs::read_dir(saves).context("Cannot open saves folder")? {
             let f = f?;
             let file = f.file_name().to_string_lossy().into_owned();
             let name = file.strip_suffix(".backUp").unwrap_or(&file);
@@ -519,7 +539,7 @@ impl Store {
             "Checkpoint metadata mismatch"
         );
         replace(
-            &self.game.join("saves"),
+            &self.game_dir()?.join("saves"),
             &self.root.join("Before restore").join(nonce()),
             &p.name,
             &b,
@@ -778,11 +798,14 @@ mod tests {
 }
 
 #[test]
-#[ignore = "Requires CAMPFIRE_FIXTURE pointing to a WATCHER checkpoint and a local Steam install"]
+#[ignore = "Requires CAMPFIRE_TEST_SAVE pointing to a WATCHER checkpoint and a local Steam install"]
 fn steam_round_trip() -> Result<()> {
     let (_, game) = paths()?;
     let temp = tests::temp();
-    let data = fs::read(env::var_os("CAMPFIRE_FIXTURE").context("Missing fixture")?)?;
+    let data = fs::read(
+        env::var_os("CAMPFIRE_TEST_SAVE")
+            .context("Set CAMPFIRE_TEST_SAVE to a copy of a Watcher save")?,
+    )?;
     let store = Store::open(temp.0.join("archive"), game)?;
     let state = store.decode(&data)?;
     let name = "WATCHER.autosave";

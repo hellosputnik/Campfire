@@ -57,6 +57,12 @@ If Campfire can’t verify that the game is closed, it stops the restore. Other 
 
 **Open Campfire folder** opens the local data directory. It contains `Checkpoints`, `labels.json` for notes and archive state, and any recovery copies in `Before restore`. Timestamps are UTC. Campfire doesn’t sync this folder across devices.
 
+## Finding Slay the Spire
+
+Campfire checks Steam’s libraries automatically, including libraries on other drives. On Windows it reads Steam’s registry entries, then checks each library for the Slay the Spire manifest. On macOS it starts with Steam in Application Support.
+
+If Campfire can’t find the game, click **Choose Folder…** and select the installation folder, such as `D:\SteamLibrary\steamapps\common\SlayTheSpire`. To change it later, use **File → Locate Game…**. Campfire remembers your choice in `game-folder.json` in the archive. If that location disappears, Campfire checks Steam again and retries every ten seconds while the game is missing. You can still browse archived checkpoints.
+
 ## Paths
 
 - Archive on macOS — ~/Library/Application Support/Campfire
@@ -64,7 +70,19 @@ If Campfire can’t verify that the game is closed, it stops the restore. Other 
 - Default game folder on macOS — ~/Library/Application Support/Steam/steamapps/common/SlayTheSpire/SlayTheSpire.app/Contents/Resources
 - Default game folder on Windows — %ProgramFiles(x86)%\Steam\steamapps\common\SlayTheSpire
 
-For a different Steam library set CAMPFIRE_GAME to the absolute directory containing desktop-1.0.jar and saves. For a different archive set CAMPFIRE_HOME. Campfire invokes the game's own Java save reader on a copy. If jre/bin/jjs or jjs.exe is missing, set CAMPFIRE_JJS to an absolute Java 8 jjs executable. Only use a trusted game installation. To transfer history and labels between machines, close Campfire and copy the entire archive to an empty destination. Do not overwrite an existing archive.
+Campfire reads a copy of each save using the Java runtime bundled with Slay the Spire. If the runtime is missing, verify the game files in Steam.
+
+To transfer history and labels between machines, close Campfire and copy the entire archive to an empty destination. Do not overwrite an existing archive.
+
+## Advanced configuration
+
+All three environment variables are optional. Use absolute paths and restart Campfire after changing them.
+
+| Variable | Purpose |
+| --- | --- |
+| `CAMPFIRE_HOME` | Stores checkpoints, preferences, and recovery copies in the specified folder. |
+| `CAMPFIRE_GAME_PATH` | Selects a trusted Slay the Spire installation. Takes priority over the saved location and Steam discovery. Unset it to use the folder picker or automatic discovery. |
+| `CAMPFIRE_TEST_SAVE` | Supplies a copy of a Watcher save for the integration test only. |
 
 ## Command line
 
@@ -84,7 +102,7 @@ cargo test --release --locked
 cargo test --locked --manifest-path core/Cargo.toml
 ```
 
-With the game installed, run `cargo test --release --locked -- --include-ignored` for asset and preview tests. For the save round-trip test, set `CAMPFIRE_FIXTURE` to the absolute path of a **copy** of a Watcher save and run `cargo test --locked --manifest-path core/Cargo.toml -- --include-ignored`. The test writes to a temporary directory.
+With the game installed, run `cargo test --release --locked -- --include-ignored` for asset and preview tests. For the save round-trip test, set `CAMPFIRE_TEST_SAVE` to the absolute path of a **copy** of a Watcher save and run `cargo test --locked --manifest-path core/Cargo.toml -- --include-ignored`. The test writes to a temporary directory.
 
 ### macOS icon
 

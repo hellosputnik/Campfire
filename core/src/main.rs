@@ -1,14 +1,19 @@
 use anyhow::{Context, Result};
 use campfire_core::*;
 fn main() -> Result<()> {
-    let (root, game) = paths()?;
-    let mut s = Store::open(root, game)?;
+    let mut s = Store::open_default()?;
     let args: Vec<_> = std::env::args().skip(1).collect();
     let arg = |i: usize| args.get(i).context("Missing argument");
     match args.first().map(String::as_str).unwrap_or("list") {
         "import" => println!("Imported {}", s.import(std::path::Path::new(arg(1)?))?),
         "scan" => println!("Captured {}", s.scan()?),
         "watch" => loop {
+            s.refresh_installation();
+            if s.game.is_none() {
+                eprintln!("Waiting for Slay the Spire. Choose File → Locate Game… in Campfire.");
+                std::thread::sleep(std::time::Duration::from_secs(10));
+                continue;
+            }
             match s.scan() {
                 Ok(n) if n > 0 => println!("Captured {n}"),
                 Err(e) => eprintln!("{e:#}"),

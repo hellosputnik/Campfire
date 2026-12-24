@@ -2,7 +2,7 @@ use crate::{App, AppSpec, Hero, Point, State, card_frame, hero, names, paths, vi
 use serde_json::json;
 
 #[test]
-#[ignore = "requires Slay the Spire installed or CAMPFIRE_GAME set"]
+#[ignore = "requires Slay the Spire installed or CAMPFIRE_GAME_PATH set"]
 fn character_previews() {
     let (_, game) = paths().unwrap();
     let jar = game.join("desktop-1.0.jar");

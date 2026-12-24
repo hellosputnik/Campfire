@@ -10,12 +10,15 @@ mod names;
 mod notes;
 mod preview;
 mod toast;
-use campfire_core::{Book, Point, Store, paths};
+#[cfg(test)]
+use campfire_core::paths;
+use campfire_core::{Book, Point, Store, archive_root, installation};
 use hero::Hero;
 use rune::{
     App, AppSpec, Color, Cx, El, Icon, ScrollSpec, TextEdit, TextStyle, col, el, icon, row, text,
     text_input, tok::type_,
 };
+use std::path::{Path, PathBuf};
 use std::{
     sync::mpsc::{self, RecvTimeoutError, Sender},
     time::Duration,
@@ -28,6 +31,7 @@ enum Job {
     Recover(Vec<String>),
     Restore(String),
     OpenFolder,
+    Locate(PathBuf),
 }
 impl Job {
     fn apply(self, s: &mut Store) -> anyhow::Result<String> {
@@ -61,6 +65,10 @@ impl Job {
                     .find(|p| p.id == id)
                     .ok_or_else(|| anyhow::anyhow!("Unknown checkpoint"))?;
                 toast::loaded(point)
+            }
+            Self::Locate(path) => {
+                s.game = Some(installation::remember(&s.root, &path)?);
+                String::new()
             }
             Self::OpenFolder => {
                 let opener = if cfg!(windows) {
@@ -116,6 +124,8 @@ struct State {
     pending: Option<Confirmation>,
     toast: Option<toast::Toast>,
     monitor: Option<String>,
+    missing_game: bool,
+    art_generation: u64,
     busy: bool,
 }
 impl Default for State {
@@ -144,6 +154,8 @@ impl Default for State {
             pending: None,
             toast: None,
             monitor: None,
+            missing_game: false,
+            art_generation: 0,
             busy: false,
         }
     }
@@ -283,6 +295,10 @@ impl Style {
         kind: Button,
         f: impl Fn(&mut State) + Send + Sync + 'static,
     ) -> El {
+        self.button_face(key, title, kind)
+            .on_press(move |s: &mut State| f(s))
+    }
+    fn button_face(&self, key: &str, title: &str, kind: Button) -> El {
         let (fill, ink) = match kind {
             Button::Primary if self.dark => (self.ember, Color::srgb(0x341e11)),
             Button::Primary => (self.ember, Color::srgb(0xfff9e9)),
@@ -305,9 +321,7 @@ impl Style {
         if key == "open-folder" {
             button = button.gap(7.).child(icon(&FOLDER, 15.).color(self.ink))
         }
-        button
-            .child(line(title, 13., 500., ink))
-            .on_press(move |s: &mut State| f(s))
+        button.child(line(title, 13., 500., ink))
     }
     fn character_picker(&self, s: &State, count: usize) -> El {
         let label = s.filter.map_or("All characters", Hero::name);
@@ -866,6 +880,39 @@ impl Style {
             .child(content)
     }
 }
+fn locate(s: &mut State, tx: &mut rune::Tx) {
+    if s.busy || s.tx.is_none() {
+        return;
+    }
+    if installation::override_path().is_some() {
+        toast::show(
+            s,
+            tx,
+            Err(anyhow::anyhow!(
+                "Remove CAMPFIRE_GAME_PATH and restart Campfire before choosing a folder."
+            )),
+            vec![],
+        );
+        return;
+    }
+    tx.open_folder(
+        rune::FileDialogOptions {
+            title: "Choose your Slay the Spire installation folder".into(),
+            ..Default::default()
+        },
+        |s: &mut State, answer, tx| match answer {
+            Ok(Some(path)) => s.send(Job::Locate(path)),
+            Ok(None) => (),
+            Err(e) => toast::show(
+                s,
+                tx,
+                Err(anyhow::anyhow!("Could not open folder picker. {e:?}")),
+                vec![],
+            ),
+        },
+    )
+}
+
 fn view(s: &State, cx: &mut Cx<State>) -> El {
     s.art.begin_frame();
     let t = Style::new(cx.system_dark());
@@ -979,17 +1026,20 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             ));
         } else {
             let restore_id = id.clone();
-            footer = footer
-                .child(
-                    t.button("clear", "Archive checkpoint", Button::Quiet, move |s| {
-                        s.send(Job::Archive(vec![id.clone()], false))
-                    }),
-                )
-                .child(
-                    t.button("restore", "Load checkpoint", Button::Primary, move |s| {
-                        s.send(Job::Restore(restore_id.clone()))
-                    }),
-                );
+            footer = footer.child(t.button(
+                "clear",
+                "Archive checkpoint",
+                Button::Quiet,
+                move |s| s.send(Job::Archive(vec![id.clone()], false)),
+            ));
+            if !s.missing_game {
+                footer = footer.child(t.button(
+                    "restore",
+                    "Load checkpoint",
+                    Button::Primary,
+                    move |s| s.send(Job::Restore(restore_id.clone())),
+                ));
+            }
         }
         t.detail(s, p, cx.window_size().0)
     } else {
@@ -1006,6 +1056,11 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             (
                 "No archived checkpoints",
                 "Archive a checkpoint in History to move it here.",
+            )
+        } else if s.missing_game {
+            (
+                "No checkpoints yet",
+                "Campfire will capture autosaves once the game is located.",
             )
         } else {
             (
@@ -1031,12 +1086,47 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             empty
         }
     };
-    let root = col()
+    let mut root = col()
         .w_full()
         .h_full()
         .fill(t.bg)
         .child(top)
-        .child(t.divider())
+        .child(t.divider());
+    if s.missing_game {
+        let overridden = installation::override_path().is_some();
+        let mut notice = row()
+            .key("missing-game")
+            .w_full()
+            .px(20.)
+            .py(12.)
+            .gap(12.)
+            .center_y()
+            .fill(t.tile)
+            .child(
+                col()
+                    .grow(1.)
+                    .w(0.)
+                    .gap(4.)
+                    .child(line("Couldn’t find Slay the Spire", 16., 650., t.ink))
+                    .child(
+                        t.sub(if overridden {
+                            "Correct or remove CAMPFIRE_GAME_PATH and restart Campfire."
+                        } else {
+                            "Choose your Slay the Spire installation folder to continue."
+                        })
+                        .w_full()
+                        .wrap(),
+                    ),
+            );
+        if !overridden {
+            notice = notice.child(
+                t.button_face("choose-game", "Choose Folder…", Button::Primary)
+                    .on_press(locate),
+            );
+        }
+        root = root.child(notice).child(t.divider());
+    }
+    let root = root
         .child(
             row()
                 .w_full()
@@ -1054,6 +1144,53 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         toast::overlay(preview::overlay(root, s, &t), s, &t, cx.window_size())
     }
 }
+fn refresh_game(h: &rune::AppHandle<State>, game: Option<&Path>, generation: u64) {
+    let missing = game.is_none();
+    let names = game
+        .map(names::Names::load)
+        .unwrap_or_else(names::Names::offline);
+    let portraits = Hero::ALL.map(|hero| game.and_then(|g| hero::Portrait::load(g, hero)));
+    let (art_tx, art_rx) = mpsc::channel::<String>();
+    h.update(move |s, _| {
+        s.missing_game = missing;
+        s.art_generation = generation;
+        s.art = Default::default();
+        if !missing {
+            s.art.tx = Some(art_tx)
+        }
+        s.names = names;
+        s.portraits = portraits;
+        s.monitor = None;
+        s.hover = None;
+        s.focus_preview = None;
+    });
+    let Some(game) = game else { return };
+    let jar = game.join("desktop-1.0.jar");
+    let ui = h.clone();
+    std::thread::spawn(move || {
+        let frames = card_frame::Frames::load(&jar);
+        let font = names::game_entry(&jar, "font/Kreon-Bold.ttf");
+        ui.update(move |s, tx| {
+            if s.art_generation != generation {
+                return;
+            }
+            if let Some(font) = font {
+                tx.add_font(font);
+            }
+            s.art.frames = frames;
+        });
+        for path in art_rx {
+            if let Some(image) = preview::load(&jar, &path) {
+                ui.update(move |s, _| {
+                    if s.art_generation == generation {
+                        s.art.insert(path, image);
+                    }
+                });
+            }
+        }
+    });
+}
+
 fn main() {
     // The Dock can retain a placeholder after the bundle is rebuilt in place.
     #[cfg(target_os = "macos")]
@@ -1068,14 +1205,19 @@ fn main() {
             "Campfire",
             (970., 690.),
             || State {
-                deck: paths()
-                    .map(|(root, _)| deck::Preference::load(root.join("deck-view")))
+                deck: archive_root()
+                    .map(|root| deck::Preference::load(root.join("deck-view")))
                     .unwrap_or_default(),
                 ..State::default()
             },
             view,
         )
     });
+    let app = app.menu_item(
+        rune::MenuItem::new("Locate Game…", locate)
+            .id("locate-game")
+            .menu("File"),
+    );
     let app = app.chrome(rune::Chrome {
         full_size_content: false,
         ..Default::default()
@@ -1085,7 +1227,7 @@ fn main() {
         let (tx, rx) = mpsc::channel::<Job>();
         let h = handle.clone();
         std::thread::spawn(move || {
-            let mut store = match paths().and_then(|(root, game)| Store::open(root, game)) {
+            let mut store = match Store::open_default() {
                 Ok(v) => v,
                 Err(e) => {
                     h.update(move |s, _| {
@@ -1094,43 +1236,25 @@ fn main() {
                     return;
                 }
             };
-            // Art requests never block the UI or reset the autosave polling timer.
-            let (art_tx, art_rx) = mpsc::channel::<String>();
-            let jar = store.game.join("desktop-1.0.jar");
-            let ui = h.clone();
-            std::thread::spawn(move || {
-                let frames = card_frame::Frames::load(&jar);
-                let font = names::game_entry(&jar, "font/Kreon-Bold.ttf");
-                ui.update(move |s, tx| {
-                    if let Some(font) = font {
-                        tx.add_font(font);
-                    }
-                    s.art.frames = frames;
-                });
-                for path in art_rx {
-                    if let Some(image) = preview::load(&jar, &path) {
-                        ui.update(move |s, _| {
-                            s.art.insert(path, image);
-                        });
-                    }
-                }
-            });
-            let names = names::Names::load(&store.game);
-            let portraits = Hero::ALL.map(|hero| hero::Portrait::load(&store.game, hero));
+            let mut generation = 1;
             let book = store.book.clone();
             h.update(move |s, _| {
-                s.names = names;
-                s.art.tx = Some(art_tx);
-                s.portraits = portraits;
                 s.book = book;
                 s.tx = Some(tx);
             });
+            refresh_game(&h, store.game.as_deref(), generation);
             let mut last = None;
             loop {
                 match rx.recv_timeout(Duration::from_millis(600)) {
                     Ok(job) => {
                         let archived = matches!(job, Job::Archive(..));
+                        let locating = matches!(job, Job::Locate(_));
                         let result = job.apply(&mut store);
+                        if locating && result.is_ok() {
+                            generation += 1;
+                            refresh_game(&h, store.game.as_deref(), generation);
+                            last = None;
+                        }
                         let book = store.book.clone();
                         h.update(move |s, tx| {
                             let undo = if archived && result.is_ok() {
@@ -1154,6 +1278,14 @@ fn main() {
                     }
                     Err(RecvTimeoutError::Disconnected) => break,
                     Err(RecvTimeoutError::Timeout) => {
+                        if store.refresh_installation() {
+                            generation += 1;
+                            refresh_game(&h, store.game.as_deref(), generation);
+                            last = None;
+                        }
+                        if store.game.is_none() {
+                            continue;
+                        }
                         let old = store.book.points.len();
                         let msg = store
                             .scan()

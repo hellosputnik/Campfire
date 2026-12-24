@@ -291,6 +291,32 @@ mod tests {
         assert!(matches!(rx.try_recv(),Ok(Job::Delete(ids)) if ids==["other"]));
     }
     #[test]
+    fn missing_game_picker_cancel_and_select() {
+        if campfire_core::installation::override_path().is_some() {
+            return;
+        }
+        let mut rt = sized_fixture((840., 560.), true);
+        let (tx, rx) = std::sync::mpsc::channel();
+        rt.state.tx = Some(tx);
+        rt.state.missing_game = true;
+        rt.frame(0.);
+        assert!(rt.find("restore").is_none());
+        click(&mut rt, "choose-game");
+        assert_eq!(rt.file_dialog().unwrap().0, rune::FileDialogKind::Folder);
+        rt.resolve_file_dialog(None).unwrap();
+        rt.frame(0.1);
+        assert!(rx.try_recv().is_err());
+        click(&mut rt, "choose-game");
+        let choice = std::env::temp_dir();
+        rt.resolve_file_dialog(Some(choice.clone())).unwrap();
+        rt.frame(0.1);
+        assert!(matches!(rx.try_recv(),Ok(Job::Locate(path)) if path==choice));
+        for w in rt.overflow_warnings() {
+            panic!("{}", w.message)
+        }
+    }
+
+    #[test]
     fn missing_game_keeps_archive_browsable() {
         let mut rt = sized_fixture((840., 560.), true);
         rt.state.names = crate::names::Names::load(std::path::Path::new("Cargo.toml"));
