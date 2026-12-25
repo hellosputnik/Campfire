@@ -2,8 +2,10 @@
 
 ## Unreleased
 
-- Mark and find practice checkpoints independently of bookmarks and notes.
-- Record successful checkpoint loads as replay starts. Link visits explicitly and compare observed outcomes from consecutive attempts.
+- Bookmark a checkpoint with the ribbon beside its title. Existing practice marks count as bookmarks. Preserve earlier restore and visit metadata without manual replay management.
+- Move Timeline beside Compare, Archive and Load checkpoint. Keep comparisons in capture order, including returns to lower floors and comparisons across runs.
+- Show recorded routes, resolved mystery rooms, rewards, events, purchases and campfire actions from checkpoint metrics. Discover local `.run` files by profile and check their recorded histories before displaying a match. Keep manual inspection for uncertain attempts.
+- Mark restored checkpoints and differing card picks when matching offers are recorded before and after a single restore.
 - Preview run summaries and export text and CSV files without seeds, profiles, timestamps, notes or raw identifiers.
 - Export a private collection as a portable checkpoint archive with labels and links between included captures.
 - Preserve unknown per-tag and per-attempt JSON metadata in `labels.json` across edits and private archive exports, keeping malformed known fields read-only.

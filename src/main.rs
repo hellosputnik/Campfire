@@ -14,6 +14,7 @@ mod notes;
 mod perf;
 mod preview;
 mod record;
+mod records;
 mod restore;
 mod toast;
 #[cfg(test)]
@@ -160,6 +161,7 @@ struct State {
     health: Option<restore::Health>,
     plan: Option<campfire_core::recovery::Plan>,
     journey: Option<journey::Page>,
+    records: records::Index,
     deck: deck::Preference,
     book: Book,
     names: names::Names,
@@ -200,6 +202,7 @@ impl Default for State {
             health: None,
             plan: None,
             journey: None,
+            records: Default::default(),
             deck: Default::default(),
             book: Book::default(),
             names: names::Names::default(),
@@ -239,6 +242,7 @@ impl Default for State {
 impl State {
     pub(crate) fn set_book(&mut self, book: Book) {
         self.book = book;
+        self.refresh_record();
         self.index_enabled = true;
         *self.history_index.borrow_mut() = None;
     }
@@ -306,11 +310,11 @@ impl State {
 }
 static MARK: Icon = Icon::svg(
     "bookmark-solid",
-    r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="white" d="M5 3H19V21L12 16L5 21Z"/></svg>"#,
+    r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="currentColor" d="M5 3H19V21L12 16L5 21Z"/></svg>"#,
 );
 static OUTLINE: Icon = Icon::svg(
     "bookmark-outline",
-    r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="none" stroke="white" stroke-width="2" stroke-linejoin="round" d="M5 3H19V21L12 16L5 21Z"/></svg>"#,
+    r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M5 3H19V21L12 16L5 21Z"/></svg>"#,
 );
 fn ribbon(t: &Style, marked: bool, size: f32) -> El {
     icon(if marked { &MARK } else { &OUTLINE }, size).color(if marked {
@@ -887,7 +891,12 @@ impl Style {
         let tag = s.book.tag_ref(p);
         let mut heading = row().center_y().w_full().gap(4.);
         if s.book.is_bookmarked(p) {
-            heading = heading.child(ribbon(self, true, 15.));
+            let mark = ribbon(self, true, 15.);
+            heading = heading.child(if chosen {
+                mark.color(Color::srgb(0xffd16e))
+            } else {
+                mark
+            });
         }
         let item = row()
             .key(id.clone())
@@ -1501,6 +1510,8 @@ fn refresh_game(h: &rune::AppHandle<State>, game: Option<&Path>, generation: u64
     h.update(move |s, _| {
         s.missing_game = missing;
         s.art_generation = generation;
+        s.records.clear();
+        s.refresh_record();
         s.art = Default::default();
         if !missing {
             s.art.tx = Some(art_tx)
@@ -1615,6 +1626,7 @@ fn main() {
                 }
             };
             let mut generation = 1;
+            let watcher = records::watch(h.clone());
             let book = store.book.clone();
             let warning = !store.warnings.is_empty();
             h.update(move |s, _| {
@@ -1623,6 +1635,7 @@ fn main() {
                 s.tx = Some(tx);
             });
             refresh_game(&h, store.game.as_deref(), generation);
+            records::request(&watcher, generation, store.game.as_deref(), &store.book);
             let mut last: Option<String> = None;
             let mut last_scan = None;
             let mut last_success = None;
@@ -1631,6 +1644,7 @@ fn main() {
                     Ok(job) => {
                         let archived = matches!(job, Job::Archive(..));
                         let locating = matches!(job, Job::Locate(_));
+                        let deleting = matches!(job, Job::Delete(_));
                         let collecting = matches!(job, Job::Collect(..));
                         let submitted = match &job {
                             Job::Note(id, text) => Some((id.clone(), text.clone())),
@@ -1661,6 +1675,14 @@ fn main() {
                             last = None;
                             last_scan = None;
                             last_success = None;
+                        }
+                        if (locating || deleting) && result.is_ok() {
+                            records::request(
+                                &watcher,
+                                generation,
+                                store.game.as_deref(),
+                                &store.book,
+                            );
                         }
                         let book = (mutates_book && result.is_ok()).then(|| store.book.clone());
                         h.update(move |s, tx| {
@@ -1717,6 +1739,12 @@ fn main() {
                         if store.refresh_installation() {
                             generation += 1;
                             refresh_game(&h, store.game.as_deref(), generation);
+                            records::request(
+                                &watcher,
+                                generation,
+                                store.game.as_deref(),
+                                &store.book,
+                            );
                             last = None;
                             last_scan = None;
                             last_success = None;
@@ -1734,6 +1762,14 @@ fn main() {
                             last_success = last_scan.clone();
                         }
                         let changed_points = old != store.book.points.len();
+                        if changed_points {
+                            records::request(
+                                &watcher,
+                                generation,
+                                store.game.as_deref(),
+                                &store.book,
+                            );
+                        }
                         if last != msg || changed_points {
                             last = msg.clone();
                             let book = changed_points.then(|| store.book.clone());

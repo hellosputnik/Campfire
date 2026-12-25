@@ -216,8 +216,8 @@ impl Store {
     }
     fn load_and_record(&mut self, plan: &Plan, check: impl Fn() -> Result<()>) -> Result<()> {
         self.confirm_with(plan, check)?;
-        // A successful load is evidence of the starting point only. The player
-        // explicitly links visits; timestamps and repeated seeds cannot prove them.
+        // A successful load proves the starting point only. Do not write
+        // inferred visits into existing private metadata.
         if let Source::Checkpoint(id) = &plan.source {
             let mut tags = self.book.tags.clone();
             tags.entry(id.clone()).or_default().attempts.push(Attempt {
@@ -226,7 +226,7 @@ impl Store {
                 ..Attempt::default()
             });
             self.save_tags(tags)
-                .context("Saves loaded successfully, but the replay could not be recorded")?;
+                .context("Saves loaded successfully, but the restore time could not be recorded")?;
         }
         Ok(())
     }

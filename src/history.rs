@@ -1133,6 +1133,38 @@ mod tests {
         assert_eq!(s.selected, "new");
     }
     #[test]
+    fn archived_lower_floor_still_follows_capture_time() {
+        let root = std::env::temp_dir().join(format!("campfire-lower-{}", std::process::id()));
+        let mut store = campfire_core::Store::open(root.clone(), None).unwrap();
+        let mut rt = sized_fixture((840., 560.), false);
+        store.book.points = rt.state.book.points.clone();
+        store.book.points[0].state["floor_num"] = json!(2);
+        store.book.points[0].state["gold"] = json!(80);
+        store
+            .edit(&["new".into()], None, Some(true), false)
+            .unwrap();
+        rt.state.set_book(store.book.clone());
+        rt.state.tab(true);
+        rt.frame(0.);
+        assert!(rt.find("open-run").is_some() && rt.find("recover").is_some());
+        assert!(rt.find("clear").is_none() && rt.find("restore").is_none());
+        assert!(rt.overflow_warnings().is_empty());
+        click(&mut rt, "start-compare");
+        rt.update(|s, _| {
+            s.tab(false);
+            s.choose_endpoint("prior");
+        });
+        rt.frame(0.4);
+        assert_eq!(rt.state.active_id(), "prior");
+        assert_eq!(rt.state.selected, "new");
+        let tree = format!("{:?}", rt.accessibility_tree());
+        assert!(tree.contains("-30") && tree.contains("Floor 9 → Floor 2"));
+        click(&mut rt, "end-compare");
+        assert_eq!(rt.state.selected, "prior");
+        drop(store);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
     fn adaptive_plot() {
         for n in [2, 3, 40] {
             let mut rt = sized_fixture((840., 560.), true);
@@ -1539,6 +1571,38 @@ mod tests {
         rt.resolve_file_dialog(Some(path.clone())).unwrap();
         rt.frame(0.1);
         assert!(matches!(rx.try_recv(), Ok(Job::Record(id,p)) if id=="new" && p==path));
+    }
+    #[test]
+    fn recorded_choices_are_available_without_a_picker_or_game() {
+        let mut rt = sized_fixture((840., 560.), true);
+        rt.state.book.points[0].state["metric_card_choices"] =
+            json!([{"floor":2,"picked":"SKIP","not_picked":["Inflame"]}]);
+        rt.frame(0.);
+        click(&mut rt, "open-run");
+        rt.update(|_, tx| tx.scroll_into_view("metrics"));
+        rt.frame(0.2);
+        click(&mut rt, "metrics");
+        assert!(format!("{:?}", rt.accessibility_tree()).contains("Offered, not picked: Inflame"));
+        assert!(rt.overflow_warnings().is_empty());
+    }
+    #[test]
+    fn ribbon_hover_and_keyboard_toggle() {
+        let mut rt = sized_fixture((840., 560.), true);
+        let (tx, rx) = std::sync::mpsc::channel();
+        rt.state.tx = Some(tx);
+        rt.frame(0.);
+        let (x, y) = rt.find("bookmark").unwrap();
+        rt.pointer_move(x, y);
+        rt.frame(0.1);
+        assert!(rt.find("bookmark-tip").is_some());
+        rt.pointer_move(1., 1.);
+        rt.frame(0.2);
+        assert!(rt.find("bookmark-tip").is_none());
+        rt.update(|_, tx| tx.focus("bookmark", true));
+        rt.frame(0.3);
+        assert!(rt.state.mark_focus && rt.find("bookmark-tip").is_some());
+        press(&mut rt, Key::Text(" ".into()));
+        assert!(matches!(rx.try_recv(),Ok(Job::Bookmark(id,true)) if id=="new"));
     }
     #[test]
     fn split_and_rejoin_preserves_archive_boundaries() {

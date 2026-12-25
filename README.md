@@ -29,36 +29,28 @@ The Windows executable is unsigned. The Mac app is ad hoc signed and has not bee
 
 **Run history** groups checkpoints by character, profile, seed, ascension, and daily challenge date. The newest run opens by default. Search expands matching runs. Repeated attempts with identical settings can appear together.
 
-Open **Run timeline** on a checkpoint for the entire recorded group, including archived and filtered captures. Select a visit to return to that checkpoint. The graph follows capture time. Coverage counts distinct floor numbers between the lowest and highest observed floors; gaps, returns, and same-floor saves are marked. A continuous range alone cannot prove a complete run. Campfire cannot recreate saves from before it started.
+Open **Timeline** on a checkpoint for the entire recorded group, including archived and filtered captures. Select a visit to return to that checkpoint. The graph follows capture time. Coverage counts distinct floor numbers between the lowest and highest observed floors; gaps, returns, and same-floor saves are marked. A continuous range alone cannot prove a complete run. Campfire cannot recreate saves from before it started.
 
-To split attempts, open the timeline from the first checkpoint of the later attempt, click **Organize…**, enter a collection name, and choose **From here onward**. You can also move one checkpoint or the whole group. Reuse a name to merge captures with the same run settings. Leave the name blank to return captures to automatic grouping. Only existing captures move; new captures join the automatic group. Search by collection name or use `is:bookmark` to find starred checkpoints.
+To split attempts, open the timeline from the first checkpoint of the later attempt, click **Organize…**, enter a collection name, and choose **From here onward**. You can also move one checkpoint or the whole group. Reuse a name to merge captures with the same run settings. Leave the name blank to return captures to automatic grouping. Only existing captures move; new captures join the automatic group. Search by collection name or use `is:bookmark` to find bookmarked checkpoints. Toggle the ribbon beside the checkpoint title with a click or keyboard focus and Space. A filled amber ribbon marks the checkpoint in History and Timeline. Older practice marks count as bookmarks; removing the bookmark clears the old mark too.
 
 - **Notes** are searchable and limited to 100 characters. Right-click a checkpoint to add or edit one. Clear the text and choose **Remove note** to delete it.
 
 ### Recorded Paths and Rewards
 
-In **Run timeline**, choose **Open .run…** to inspect a local Slay the Spire run history file. Campfire checks the signed seed, character and ascension. Verify the profile and attempt yourself: multiple attempts can share those settings. The record remains separate from your captures and closes when you leave the timeline.
+Open **Timeline → Show recorded decisions** to see the selected autosave’s recorded route and choices, or a matching completed history when available. A capture can end partway through a floor. Card and boss relic offers include recorded alternatives and skips. Boss relics have no recorded floor. Other entries include acquired relics and potions, events and their recorded choices, combat encounters, purchases, purges and campfire actions.
 
-The numbered route follows `path_per_floor` (`?` is a mystery room and `—` marks a missing entry). Card choices show the recorded floor, pick or skip, and alternatives. Boss relic choices have no assigned floor. These fields follow [public run history examples](https://github.com/MaT1g3R/Slay-the-Spire-data/tree/097aaf3564c2247835162d267cbc7c55d2c9039e/runs/200-rotating-sample/DEFECT). The viewer only shows recorded paths and choices.
+Floor numbers follow `path_per_floor`. A dash marks a missing room. When the map steps align, **? → Treasure** means a mystery room resolved to treasure. A bare **?** has no resolved room type in that field; look for an event on the same floor. Campfire never predicts rewards or fills in missing choices.
 
-### Practice Checkpoints
+Campfire reads existing and new histories in the located game’s `runs/<character>` folder, including numbered profiles such as `runs/1_THE_SILENT`. It rebuilds matches from the original files on restart. It does not copy those files. If you move a history or a match is uncertain, choose **Open .run…**. This manual view checks character, signed seed and ascension only. Verify the profile and attempt yourself. Close the record or leave Timeline to dismiss it.
 
-Click **Practice** on a checkpoint to keep it handy for another attempt. **File → Show Practice** shows marked checkpoints in History. Search `is:practice` in either tab to find them there. Click **In practice** to unmark one. Practice marks are independent of bookmarks, survive restarts, and protect against bulk archiving. Marking a checkpoint never loads it.
-
-### Replay Attempts
-
-Each successful checkpoint load creates a replay starting at that checkpoint. Search `is:replay` for starting points. Earlier loads and recovery copies have no automatic replay history. A load records the start only; it cannot prove whether you continued playing.
-
-Select a capture from the attempt, open **Replays**, and choose **Link selected** under its starting point and load time. Add visits in play order. **Unlink selected** removes a link without changing the checkpoint. Only matching character, profile, seed, ascension and daily date are eligible, including archived captures and other collections. You can link a repeated capture to multiple attempts.
-
-**Compare to start** compares the last linked capture with the loaded checkpoint. **Compare attempts** compares the last linked captures of two consecutive attempts at the same start. Both compare the selected endpoints side by side, with no assumed intermediate route, progression or victory. Deleting a starting checkpoint removes its replay history. Deleting a visit removes its links.
+**Restored** marks a checkpoint loaded by Campfire. When the same card offer has different recorded picks before and after a single restore, Timeline can flag the alternate pick on the selected capture. A restore alone cannot prove that play continued. Ambiguous visits stay unclassified. Existing private visit metadata is preserved. See [record sources and matching safeguards](docs/recorded-history.md).
 
 ### Share a Run or Export a Collection
 
-Open **Run timeline → Share & export**. Both options include the entire current group, including filtered and archived captures. Pick a destination folder. Campfire creates a new subfolder and adds a number if the name is taken.
+Open **Timeline → Share & export**. Both options include the entire current group, including filtered and archived captures. Pick a destination folder. Campfire creates a new subfolder and adds a number if the name is taken.
 
 - **Save summary & CSV…** creates `summary.txt` and `timeline.csv` from a fixed list of game terms and numbers. Review the first and last snapshots, largest HP drop between captures, and observed room order. The files omit seeds, profiles, timestamps, names of collections and files, notes, IDs, saves, and attached `.run` data. Only share the two files, since the on-screen timeline still shows private details.
-- **Export private archive…** copies verified checkpoint pairs and their labels, including notes, bookmarks, practice marks and replay links within the group. This contains private game data. To browse it independently, close Campfire and set `CAMPFIRE_HOME` to the new folder. To merge just checkpoints into an existing archive, use the CLI `import` command on the exported `Checkpoints` subfolder; labels do not merge. No game files are changed by an export.
+- **Export private archive…** copies verified checkpoint pairs and their labels, including notes, bookmarks, legacy marks and restore links within the group. This contains private game data. To browse it independently, close Campfire and set `CAMPFIRE_HOME` to the new folder. To merge just checkpoints into an existing archive, use the CLI `import` command on the exported `Checkpoints` subfolder; labels do not merge. No game files are changed by an export.
 
 | Action | macOS | Windows |
 | --- | --- | --- |
@@ -87,21 +79,21 @@ The **Before restore** list includes original autosaves and backups. Campfire ch
 
 ### Archive and Delete Checkpoints
 
-**Archive checkpoint** moves an entry to **Archived**. Click **Undo** within five seconds or use **Return to history** later. Bulk archiving skips collapsed runs, practice checkpoints, bookmarks and checkpoints with notes. Archived files still take up disk space.
+**Archive** moves an entry to **Archived**. Click **Undo** within five seconds or use **Return to history** later. Bulk archiving skips collapsed runs, bookmarks and checkpoints with notes. Archived files still take up disk space.
 
 **Delete X checkpoints** in Archived permanently removes matching checkpoints in expanded runs and their notes after confirmation. There’s no Undo. Game saves and recovery copies stay intact. Campfire remembers deleted IDs so unchanged autosaves don’t reappear. Explicitly importing another copy can bring a checkpoint back.
 
-**Open Campfire folder** opens the local data directory. It contains `Checkpoints`, `labels.json` for notes, archive state, collections, bookmarks, practice marks and replay history, and any recovery copies in `Before restore`. Timestamps are UTC. Campfire doesn’t sync this folder across devices.
+**Open Campfire folder** opens the local data directory. It contains `Checkpoints`, `labels.json` for notes, archive state, collections, bookmarks, legacy marks and restore history, and any recovery copies in `Before restore`. Timestamps are UTC. Campfire doesn’t sync this folder across devices.
 
 ### Archive Compatibility Policy
 
-- **Scope** — Campfire upgrades `Checkpoints` and `labels.json` in place. Starting with **0.2.1** and continuing in upcoming releases, Campfire preserves unknown per-tag (and, from 0.3.0 onward, per-attempt) JSON metadata fields in `labels.json` across note, archive, recover, collection, bookmark, practice, replay and private archive export edits, including on unrelated entries and when removing the last known field. Older compatible versions do not display or interpret newer fields, Campfire does not create automatic metadata backups or extra persistent files for `labels.json`, and permanently deleting an archived checkpoint still removes its metadata. Existing game restore safeguards in `Before restore` remain unchanged. Malformed known fields or unreadable JSON put the archive into read-only mode without modifying `labels.json`.
+- **Scope** — Campfire upgrades `Checkpoints` and `labels.json` in place. Starting with **0.2.1** and continuing in upcoming releases, Campfire preserves unknown per-tag (and, from 0.3.0 onward, per-attempt) JSON metadata fields in `labels.json` across note, archive, recover, collection, bookmark, restore and private archive export edits, including on unrelated entries and when removing the last known field. Older compatible versions do not display or interpret newer fields, Campfire does not create automatic metadata backups or extra persistent files for `labels.json`, and permanently deleting an archived checkpoint still removes its metadata. Existing game restore safeguards in `Before restore` remain unchanged. Malformed known fields or unreadable JSON put the archive into read-only mode without modifying `labels.json`.
 - **Supported upgrades and rollback** — Upgrades from `0.2.0` to `0.2.1` and upcoming `0.3.x` releases are supported. **Campfire 0.2.1** is the minimum supported rollback target for an archive opened in `0.3.0-rc.1` or newer. Copy your Campfire folder manually before testing prereleases or switching versions.
 - **Unsupported 0.2.0 downgrade** — Do not downgrade to **Campfire 0.2.0** (or **0.1.0**) after using `0.3.0-rc.1` or newer. Writing any note, archive, collection or bookmark edit in `0.2.0` rewrites `labels.json` and permanently drops practice marks, replay history and any newer fields.
 
 ## Comparing Checkpoints
 
-Choose **Compare**, then select a second checkpoint in History or Archived. Use **From** or **To** to replace either selection, **Swap sides** to reverse the comparison, and **Done** to return to the deck. You can also right-click a checkpoint and choose **Compare from here** or **Compare with previous checkpoint**. The previous capture can be archived or hidden by a filter.
+Choose **Compare**, then select a second checkpoint in History or Archived. Use **From** or **To** to replace either selection and **Done** to return to the deck. The earlier capture always appears first, even across runs or after returning to a lower floor. Checkpoint IDs break timestamp ties. The selected side follows the checkpoint you just picked. You can also right-click a checkpoint and choose **Compare from here** or **Compare with previous checkpoint**. The previous capture can be archived or hidden by a filter.
 
 The table compares HP, gold, cards, and relics. The Relics icon represents the character’s starter relic even if you traded it away. Hover over a changed item to inspect it.
 

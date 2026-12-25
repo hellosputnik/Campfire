@@ -7,6 +7,10 @@ use std::collections::BTreeSet;
 pub struct Page {
     pub id: String,
     pub record: Option<crate::record::Record>,
+    active: Option<crate::record::Record>,
+    pub finished: Option<crate::record::Record>,
+    pub alternate: Option<u64>,
+    show_metrics: bool,
     name: TextEdit,
     editing: bool,
     sharing: bool,
@@ -18,10 +22,17 @@ pub fn action(t: &Style, p: &Point) -> El {
         if let Some(p) = s.book.points.iter().find(|p| p.id == id) {
             let mut name = TextEdit::new(s.book.collection(p));
             name.set_max_len(Some(40));
+            let active = crate::record::Record::active(p);
+            let finished = crate::records::matching(&s.records, &s.book, p);
+            let alternate = crate::records::alternate(&s.book, p);
             s.select(&id);
             s.journey = Some(Page {
                 id: id.clone(),
                 record: None,
+                active,
+                finished,
+                alternate,
+                show_metrics: false,
                 name,
                 editing: false,
                 sharing: false,
@@ -164,11 +175,7 @@ pub fn view(s: &State, t: &Style, page: &Page, width: f32) -> El {
         .filter(|p| Run::of(s, p) == run)
         .collect();
     let start = points.iter().position(|p| p.id == anchor.id).unwrap();
-    let title = if run.4.is_empty() {
-        "Run timeline"
-    } else {
-        &run.4
-    };
+    let title = if run.4.is_empty() { "Timeline" } else { &run.4 };
     let settings = format!(
         "{} · {} · A{}",
         hero(anchor),
@@ -201,7 +208,7 @@ pub fn view(s: &State, t: &Style, page: &Page, width: f32) -> El {
                 },
             );
         });
-    let mut tools = row().w_full().gap(6.).child(open);
+    let mut tools = row().w_full().gap(6.).flex_wrap().child(open);
     if page.record.is_some() {
         tools = tools.child(
             t.button("close-record", "Close record", Button::Secondary, |s| {
@@ -243,6 +250,19 @@ pub fn view(s: &State, t: &Style, page: &Page, width: f32) -> El {
         ));
     }
     body = body.child(tools);
+    if let Some(at) = page.alternate
+        && page.record.is_none()
+        && !page.sharing
+        && !page.editing
+    {
+        body = body.child(
+            t.sub(format!(
+                "Alternate pick after restore · Floor {at} · Same offer, different recorded choice."
+            ))
+            .w_full()
+            .wrap(),
+        );
+    }
     if let Some(record) = &page.record {
         body = body.child(record.view(s, t)).child(t.divider());
     } else if page.sharing {
@@ -264,6 +284,42 @@ pub fn view(s: &State, t: &Style, page: &Page, width: f32) -> El {
             .child(t.divider());
     } else if !page.editing && points.len() > 1 {
         body = body.child(crate::graph::graph(s, t, &points, width - 40.));
+    }
+    if page.record.is_none()
+        && !page.editing
+        && !page.sharing
+        && let Some(record) = page.finished.as_ref().or(page.active.as_ref())
+    {
+        body = body.child(
+            t.sub(format!(
+                "{} · {}",
+                if page.finished.is_some() {
+                    "Matched .run"
+                } else {
+                    "Recorded decisions"
+                },
+                record.summary
+            ))
+            .w_full()
+            .wrap(),
+        );
+        body = body.child(t.button(
+            "metrics",
+            if page.show_metrics {
+                "Hide recorded decisions"
+            } else {
+                "Show recorded decisions"
+            },
+            Button::Secondary,
+            |s| {
+                if let Some(page) = &mut s.journey {
+                    page.show_metrics = !page.show_metrics;
+                }
+            },
+        ));
+        if page.show_metrics {
+            body = body.child(record.view(s, t)).child(t.divider());
+        }
     }
     if page.editing && page.record.is_none() {
         let mut controls = row().w_full().gap(4.).flex_wrap();
@@ -315,6 +371,9 @@ pub fn view(s: &State, t: &Style, page: &Page, width: f32) -> El {
         }
         if tag.cleared {
             title.push_str(" · Archived");
+        }
+        if !s.book.attempts(p).is_empty() {
+            title.push_str(" · Restored");
         }
         let mut heading = row().w_full().gap(5.).center_y();
         if s.book.is_bookmarked(p) {
