@@ -3,12 +3,38 @@ on:
   push:
     tags:
       - 'v[0-9]+.[0-9]+.[0-9]+'
+      - 'v[0-9]+.[0-9]+.[0-9]+-*'
 
 permissions:
   contents: read
 
 jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Validate release tag, manifests, bundle version and notes
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          [[ "$tag" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$ ]]
+          version="${tag#v}"
+          base_version="${BASH_REMATCH[1]}"
+          desktop_version=$(sed -n 's/^version[[:space:]]*=[[:space:]]*"\([^"]*\)"$/\1/p' Cargo.toml | head -n 1)
+          core_version=$(sed -n 's/^version[[:space:]]*=[[:space:]]*"\([^"]*\)"$/\1/p' core/Cargo.toml | head -n 1)
+          short_version=$(sed -n 's/.*<key>CFBundleShortVersionString<\/key><string>\([^<]*\)<\/string>.*/\1/p' build-mac.command | head -n 1)
+          bundle_version=$(sed -n 's/.*<key>CFBundleVersion<\/key><string>\([^<]*\)<\/string>.*/\1/p' build-mac.command | head -n 1)
+          test "$desktop_version" = "$version"
+          test "$core_version" = "$version"
+          test "$short_version" = "$base_version"
+          [[ "$short_version" =~ ^[0-9]+(\.[0-9]+){0,2}$ ]]
+          [[ "$bundle_version" =~ ^[0-9]+(\.[0-9]+){0,2}$ ]]
+          test -s ".github/releases/$tag.md"
+
   build:
+    needs: validate
     uses: ./.github/workflows/build.yml
 
   draft:
@@ -29,10 +55,20 @@ jobs:
         working-directory: dist
         run: |
           set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          [[ "$tag" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$ ]]
+          base_version="${BASH_REMATCH[1]}"
           unzip -tq Campfire-Windows-x64.zip
           unzip -tq Campfire-macOS-arm64.zip
           unzip -Z1 Campfire-Windows-x64.zip | grep -Fx 'Campfire.exe'
           unzip -Z1 Campfire-macOS-arm64.zip | grep -Fx 'Campfire.app/Contents/MacOS/Campfire'
+          unzip -Z1 Campfire-macOS-arm64.zip | grep -Fx 'Campfire.app/Contents/Info.plist'
+          plist=$(unzip -p Campfire-macOS-arm64.zip Campfire.app/Contents/Info.plist)
+          short_version=$(printf '%s\n' "$plist" | sed -n 's/.*<key>CFBundleShortVersionString<\/key><string>\([^<]*\)<\/string>.*/\1/p' | head -n 1)
+          bundle_version=$(printf '%s\n' "$plist" | sed -n 's/.*<key>CFBundleVersion<\/key><string>\([^<]*\)<\/string>.*/\1/p' | head -n 1)
+          test "$short_version" = "$base_version"
+          [[ "$short_version" =~ ^[0-9]+(\.[0-9]+){0,2}$ ]]
+          [[ "$bundle_version" =~ ^[0-9]+(\.[0-9]+){0,2}$ ]]
           for archive in Campfire-*.zip; do
             unzip -p "$archive" LICENSE | cmp - ../LICENSE
             unzip -p "$archive" THIRD_PARTY_NOTICES.txt | cmp - ../THIRD_PARTY_NOTICES.txt
@@ -48,6 +84,9 @@ jobs:
           if [[ "$GITHUB_REF_NAME" == v0.1.0 ]]; then
             title="$title — Enter the Spire"
           fi
-          gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
-            --title "$title" --notes-file ".github/releases/$GITHUB_REF_NAME.md" \
+          flags=(--draft --verify-tag --title "$title" --notes-file ".github/releases/$GITHUB_REF_NAME.md")
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then
+            flags+=(--prerelease --latest=false)
+          fi
+          gh release create "$GITHUB_REF_NAME" "${flags[@]}" \
             dist/Campfire-Windows-x64.zip dist/Campfire-macOS-arm64.zip dist/SHA256SUMS
