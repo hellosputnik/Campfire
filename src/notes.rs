@@ -125,7 +125,7 @@ pub fn editor(s: &State, draft: &TextEdit, t: &Style) -> El {
                         .radius(6.)
                         .fill(t.field)
                         .border(1., t.rule)
-                        .on_edit(|s: &mut State| s.note.as_mut().unwrap())
+                        .on_edit_opt(|s: &mut State| s.note.as_mut())
                         .on_submit(|s: &mut State, _| save(s)),
                 )
                 .child(

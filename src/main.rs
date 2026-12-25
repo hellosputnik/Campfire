@@ -613,10 +613,9 @@ impl Style {
                     .w_full()
                     .fill(self.field)
                     .radius(6.)
-                    .on_edit(|s: &mut State| {
-                        s.select("");
-                        &mut s.query
-                    }),
+                    // Rune also accesses this field during focus synchronization.
+                    // Keep this binding free of navigation side effects.
+                    .on_edit(|s: &mut State| &mut s.query),
             )
             .child(tabs)
             .child(self.character_picker(s, history.count));

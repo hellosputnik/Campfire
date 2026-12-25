@@ -199,7 +199,7 @@ pub fn view(s: &State, t: &Style, page: &Page, width: f32) -> El {
             .px(8.)
             .radius(6.)
             .fill(t.field)
-            .on_edit(|s: &mut State| &mut s.journey.as_mut().unwrap().name);
+            .on_edit_opt(|s: &mut State| s.journey.as_mut().map(|page| &mut page.name));
         body=body.child(t.divider())
         .child(line(format!("Organize from {}",floor(anchor)),15.,650.,t.ink).w_full().wrap())
         .child(t.sub("Enter a new collection to split this run, or reuse a name to merge matching attempts. Leave blank for automatic grouping. Choose which captures to move:").w_full().wrap())
