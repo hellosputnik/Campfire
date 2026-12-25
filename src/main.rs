@@ -1,4 +1,5 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+mod about;
 mod card_frame;
 mod compare;
 mod deck;
@@ -205,6 +206,7 @@ struct State {
     missing_game: bool,
     art_generation: u64,
     busy: bool,
+    about: bool,
 }
 impl Default for State {
     fn default() -> Self {
@@ -242,6 +244,7 @@ impl Default for State {
             missing_game: false,
             art_generation: 0,
             busy: false,
+            about: false,
         }
     }
 }
@@ -1325,10 +1328,15 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         )
         .child(t.divider())
         .child(footer);
-    if let Some(note) = &s.note {
+    let root = if let Some(note) = &s.note {
         root.child(notes::editor(s, note, &t))
     } else {
         toast::overlay(preview::overlay(root, s, &t), s, &t, cx.window_size())
+    };
+    if s.about {
+        root.child(about::dialog(&t))
+    } else {
+        root
     }
 }
 fn refresh_game(h: &rune::AppHandle<State>, game: Option<&Path>, generation: u64) {
@@ -1379,6 +1387,10 @@ fn refresh_game(h: &rune::AppHandle<State>, game: Option<&Path>, generation: u64
 }
 
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--version") {
+        println!("{}", about::BUILD_VERSION);
+        return;
+    }
     // The Dock can retain a placeholder after the bundle is rebuilt in place.
     #[cfg(target_os = "macos")]
     if let Err(error) = rune::set_app_icon(include_bytes!("../assets/Campfire.icns").as_slice()) {
@@ -1389,7 +1401,7 @@ fn main() {
         poll: Some(toast::poll),
         on_key: Some(history::key),
         ..AppSpec::new(
-            "Campfire",
+            about::window_title("Campfire"),
             (970., 690.),
             || State {
                 deck: archive_root()
@@ -1400,6 +1412,21 @@ fn main() {
             view,
         )
     });
+    #[cfg(target_os = "macos")]
+    let app = app.menu_item(
+        rune::MenuItem::about("About Campfire", |s: &mut State, _| {
+            s.about = true;
+        })
+        .id("about-campfire"),
+    );
+    #[cfg(not(target_os = "macos"))]
+    let app = app.menu_item(
+        rune::MenuItem::new("About Campfire", |s: &mut State, _| {
+            s.about = true;
+        })
+        .id("about-campfire")
+        .menu("Help"),
+    );
     let app = app.menu_item(
         rune::MenuItem::new("Locate Game…", locate)
             .id("locate-game")

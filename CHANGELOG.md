@@ -8,6 +8,7 @@
 - Export a private collection as a portable checkpoint archive with labels and links between included captures.
 - Preserve unknown per-tag and per-attempt JSON metadata in `labels.json` across edits and private archive exports, keeping malformed known fields read-only.
 - Add synthetic historical fixtures, cross-version upgrade/rollback regression tests, release manifest validation and non-latest prerelease drafting in CI.
+- Identify development builds as `0.3.0-dev+<commit>[.dirty]` in **About Campfire**, `--version`, and versioned local packaging archives, show `Campfire — 0.3.0-dev` in dev window titles on macOS and Windows, and derive macOS numeric `CFBundleShortVersionString` from `Cargo.toml`.
 
 ## 0.2.1
 

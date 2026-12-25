@@ -189,6 +189,13 @@ impl Style {
 }
 
 pub fn key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
+    if s.about {
+        if e.key == Key::Escape {
+            s.about = false;
+            return true;
+        }
+        return false;
+    }
     if s.note.is_some() {
         return false;
     }
