@@ -6,6 +6,15 @@
 - Record successful checkpoint loads as replay starts. Link visits explicitly and compare observed outcomes from consecutive attempts.
 - Preview run summaries and export text and CSV files without seeds, profiles, timestamps, notes or raw identifiers.
 - Export a private collection as a portable checkpoint archive with labels and links between included captures.
+- Preserve unknown per-tag and per-attempt JSON metadata in `labels.json` across edits and private archive exports, keeping malformed known fields read-only.
+- Add synthetic historical fixtures, cross-version upgrade/rollback regression tests, release manifest validation and non-latest prerelease drafting in CI.
+
+## 0.2.1
+
+- Preserve unknown per-tag JSON metadata in `labels.json` across note, archive, recover, collection and bookmark edits, including on unrelated entries and when removing the last known field.
+- Prune edited tags back to empty only when no known or unknown fields remain, keeping malformed known fields read-only.
+- Add synthetic historical fixtures, cross-version upgrade/rollback regression tests and release validation checks in CI.
+- Document archive compatibility policy, supported 0.2.1 rollback scope and the unsupported 0.2.0 downgrade warning.
 
 ## 0.2.0
 
