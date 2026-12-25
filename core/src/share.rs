@@ -380,6 +380,7 @@ mod tests {
             .push(Attempt {
                 started: "2026-12-24 12:00:00 UTC".into(),
                 visits: vec![p2.id.clone(), outside.id.clone()],
+                ..Attempt::default()
             });
         store.save_tags(tags)?;
 
@@ -487,6 +488,56 @@ mod tests {
             readonly
                 .export(&export_parent, &group, Format::Archive)
                 .is_err()
+        );
+        Ok(())
+    }
+    #[test]
+    fn private_archive_export_preserves_unknown_metadata() -> Result<()> {
+        let temp = crate::tests::temp();
+        let archive_dir = temp.0.join("src-archive");
+        let export_parent = temp.0.join("exports");
+        fs::create_dir(&export_parent)?;
+        let digest = hash(b"export-meta");
+        let point = Point {
+            id: format!("WATCHER.autosave-{digest}"),
+            name: "WATCHER.autosave".into(),
+            date: 100.,
+            digest,
+            state: serde_json::json!({"seed": 7, "floor_num": 5, "cards": []}),
+        };
+        let store = Store::open(archive_dir.clone(), None)?;
+        store.persist(&point, b"export-meta")?;
+        drop(store);
+
+        let extra_nested = serde_json::json!({"version": 4, "items": [1, null, {"ok": true}]});
+        let attempt_extra = serde_json::json!({"branch": "wrath"});
+        fs::write(
+            archive_dir.join("labels.json"),
+            serde_json::to_vec_pretty(&serde_json::json!({
+                (point.id.clone()): {
+                    "label": "Keep",
+                    "cleared": false,
+                    "practice": true,
+                    "attempts": [{
+                        "started": "2026-12-24 12:00:00 UTC",
+                        "visits": [],
+                        "future_attempt": attempt_extra
+                    }],
+                    "future_nested": extra_nested
+                }
+            }))?,
+        )?;
+        let store = Store::open(archive_dir, None)?;
+        let exported = store.export(
+            &export_parent,
+            std::slice::from_ref(&point.id),
+            Format::Archive,
+        )?;
+        let json: Value = serde_json::from_slice(&fs::read(exported.join("labels.json"))?)?;
+        assert_eq!(json[&point.id]["future_nested"], extra_nested);
+        assert_eq!(
+            json[&point.id]["attempts"][0]["future_attempt"],
+            attempt_extra
         );
         Ok(())
     }

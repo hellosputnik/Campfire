@@ -170,14 +170,18 @@ impl Point {
             .collect()
     }
 }
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Default, Clone, Serialize, Deserialize)]
 pub struct Attempt {
     pub started: String,
     pub visits: Vec<String>,
+    #[serde(flatten)]
+    extra: BTreeMap<String, Value>,
 }
 #[derive(Default, Clone, Serialize, Deserialize)]
 pub struct Tag {
+    #[serde(default)]
     pub label: String,
+    #[serde(default)]
     pub cleared: bool,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub collection: String,
@@ -189,6 +193,20 @@ pub struct Tag {
     attempts: Vec<Attempt>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     deleted: bool,
+    #[serde(flatten)]
+    extra: BTreeMap<String, Value>,
+}
+impl Tag {
+    fn is_default(&self) -> bool {
+        self.label.is_empty()
+            && !self.cleared
+            && self.collection.is_empty()
+            && !self.bookmarked
+            && !self.practice
+            && self.attempts.is_empty()
+            && !self.deleted
+            && self.extra.is_empty()
+    }
 }
 #[derive(Clone, Default)]
 pub struct Book {
@@ -445,6 +463,9 @@ impl Store {
             if let Some(c) = clear {
                 t.cleared = c
             }
+            if t.is_default() {
+                tags.remove(id);
+            }
             n += 1;
         }
         self.save_tags(tags)?;
@@ -482,7 +503,11 @@ impl Store {
             "Unknown checkpoint"
         );
         let mut tags = self.book.tags.clone();
-        tags.entry(id.to_owned()).or_default().practice = enabled;
+        let tag = tags.entry(id.to_owned()).or_default();
+        tag.practice = enabled;
+        if tag.is_default() {
+            tags.remove(id);
+        }
         self.save_tags(tags)
     }
     pub fn organize(
@@ -505,6 +530,9 @@ impl Store {
             }
             if let Some(value) = bookmark {
                 tag.bookmarked = value;
+            }
+            if tag.is_default() {
+                tags.remove(id);
             }
         }
         self.save_tags(tags)
@@ -1284,6 +1312,215 @@ mod tests {
         assert!(s.book.points.iter().all(|p| !s.book.tag(p).cleared));
         s.edit(&ids[..1], Some(""), None, false)?;
         assert_eq!(s.edit(&ids, None, Some(true), true)?, 2);
+        Ok(())
+    }
+    #[test]
+    fn edits_preserve_unknown_metadata_and_prune_only_empty_tags() -> Result<()> {
+        let t = temp();
+        let edited = fixture(b"edited");
+        let visit = fixture(b"visit");
+        let plain = fixture(b"plain");
+        let archived = fixture(b"archived");
+        let other = fixture(b"other");
+        let future_only = fixture(b"future-only");
+        let orphan_id = format!("WATCHER.autosave-{}", hash(b"orphan"));
+        let default_other_id = format!("IRONCLAD.autosave-{}", hash(b"default-other"));
+
+        let store = Store::open(t.0.clone(), None)?;
+        for (point, bytes) in [
+            (&edited, b"edited".as_slice()),
+            (&visit, b"visit".as_slice()),
+            (&plain, b"plain".as_slice()),
+            (&archived, b"archived".as_slice()),
+            (&other, b"other".as_slice()),
+            (&future_only, b"future-only".as_slice()),
+        ] {
+            store.persist(point, bytes)?;
+        }
+        drop(store);
+
+        let nested = serde_json::json!({
+            "flag": false,
+            "count": 3,
+            "ratio": 1.5,
+            "empty_obj": {},
+            "empty_arr": [],
+            "nullable": null,
+            "items": [1, "two", {"deep": [true, false]}]
+        });
+        let attempt_meta = serde_json::json!({"outcome": "victory", "turns": 9});
+        let initial = serde_json::json!({
+            (edited.id.clone()): {
+                "label": "Initial note",
+                "cleared": false,
+                "collection": "Act 3",
+                "bookmarked": true,
+                "practice": true,
+                "attempts": [{
+                    "started": "2026-12-24 12:00:00 UTC",
+                    "visits": [archived.id.clone()],
+                    "future_attempt": attempt_meta
+                }],
+                "nested": nested
+            },
+            (plain.id.clone()): {
+                "label": "Temporary",
+                "cleared": false,
+                "collection": "Temp",
+                "bookmarked": true,
+                "practice": true
+            },
+            (archived.id.clone()): {
+                "label": "Old run",
+                "cleared": true,
+                "custom_archived": {"drop_on_delete": true}
+            },
+            (other.id.clone()): {
+                "label": "",
+                "cleared": false,
+                "collection": "Untouched run",
+                "bookmarked": true,
+                "practice": true,
+                "future_other": {"keep": [true, 7]}
+            },
+            (orphan_id.clone()): {
+                "label": "Missing checkpoint",
+                "cleared": true,
+                "custom": {"keep": [1, 2, 3]}
+            },
+            (default_other_id.clone()): {
+                "label": "",
+                "cleared": false
+            },
+            (future_only.id.clone()): {
+                "future_flag": true,
+                "nested": {"schema": 4}
+            }
+        });
+        let labels_path = t.0.join("labels.json");
+        fs::write(&labels_path, serde_json::to_vec_pretty(&initial)?)?;
+        let read_labels =
+            || -> Result<Value> { Ok(serde_json::from_slice(&fs::read(&labels_path)?)?) };
+
+        let mut store = Store::open(t.0.clone(), None)?;
+        assert!(store.warnings.is_empty());
+
+        // Edit notes, archive state, collections, bookmarks, practice and replay links.
+        store.edit(
+            std::slice::from_ref(&edited.id),
+            Some("  Updated note  "),
+            Some(true),
+            false,
+        )?;
+        store.organize(
+            std::slice::from_ref(&edited.id),
+            Some("Heart prep"),
+            Some(false),
+        )?;
+        store.link_visit(&edited.id, 0, &visit.id, true)?;
+        store.link_visit(&edited.id, 0, &visit.id, false)?;
+        let json = read_labels()?;
+        assert_eq!(json[&edited.id]["label"], "Updated note");
+        assert_eq!(json[&edited.id]["cleared"], true);
+        assert_eq!(json[&edited.id]["collection"], "Heart prep");
+        assert!(json[&edited.id].get("bookmarked").is_none());
+        assert_eq!(json[&edited.id]["practice"], true);
+        assert_eq!(
+            json[&edited.id]["attempts"][0]["visits"],
+            serde_json::json!([archived.id])
+        );
+        assert_eq!(
+            json[&edited.id]["attempts"][0]["future_attempt"],
+            attempt_meta
+        );
+        assert_eq!(json[&edited.id]["nested"], nested);
+
+        // Removing the last known field via practice, edit, and organize must preserve unknown metadata.
+        store.practice(&future_only.id, true)?;
+        store.practice(&future_only.id, false)?;
+        let json = read_labels()?;
+        assert!(json[&future_only.id].get("practice").is_none());
+        assert_eq!(json[&future_only.id]["future_flag"], true);
+        assert_eq!(
+            json[&future_only.id]["nested"],
+            serde_json::json!({"schema": 4})
+        );
+
+        store.edit(
+            std::slice::from_ref(&edited.id),
+            Some(""),
+            Some(false),
+            false,
+        )?;
+        store.organize(std::slice::from_ref(&edited.id), Some(""), Some(false))?;
+        store.practice(&edited.id, false)?;
+        let json = read_labels()?;
+        assert_eq!(json[&edited.id]["nested"], nested);
+        assert_eq!(
+            json[&edited.id]["attempts"][0]["future_attempt"],
+            attempt_meta
+        );
+
+        // Removing the last known field on a plain entry without unknown metadata prunes it.
+        store.edit(std::slice::from_ref(&plain.id), Some(""), None, false)?;
+        store.organize(std::slice::from_ref(&plain.id), Some(""), Some(false))?;
+        assert!(read_labels()?.as_object().unwrap().get(&plain.id).is_some());
+        store.practice(&plain.id, false)?;
+        assert!(read_labels()?.as_object().unwrap().get(&plain.id).is_none());
+
+        // Deleting an archived visit removes its link while preserving unknown tag and attempt fields.
+        assert_eq!(
+            store.delete_archived(std::slice::from_ref(&archived.id))?,
+            1
+        );
+        let json = read_labels()?;
+        assert_eq!(json[&archived.id]["deleted"], true);
+        assert!(json[&archived.id].get("custom_archived").is_none());
+        assert_eq!(
+            json[&edited.id]["attempts"][0]["visits"],
+            serde_json::json!([])
+        );
+        assert_eq!(
+            json[&edited.id]["attempts"][0]["future_attempt"],
+            attempt_meta
+        );
+        assert_eq!(json[&edited.id]["nested"], nested);
+        assert_eq!(json[&other.id], initial[&other.id]);
+        assert_eq!(json[&orphan_id], initial[&orphan_id]);
+        assert_eq!(json[&default_other_id], initial[&default_other_id]);
+
+        // Malformed known fields put the archive in read-only mode without altering labels.json.
+        drop(store);
+        for bad in [
+            br#"{"bad":{"label":123}}"#.as_slice(),
+            br#"{"bad":{"label":null}}"#,
+            br#"{"bad":{"cleared":"yes"}}"#,
+            br#"{"bad":{"collection":42}}"#,
+            br#"{"bad":{"bookmarked":"true"}}"#,
+            br#"{"bad":{"practice":"yes"}}"#,
+            br#"{"bad":{"deleted":1}}"#,
+            br#"{"bad":{"attempts":"not-an-array"}}"#,
+            br#"{"bad":{"attempts":[{"started":123,"visits":[]}]}}"#,
+            br#"{"bad":{"attempts":[{"started":"2026-12-24","visits":[123]}]}}"#,
+            br#"{"bad":["not-an-object"]}"#,
+            br#"[]"#,
+        ] {
+            fs::write(&labels_path, bad)?;
+            let mut readonly = Store::open(t.0.clone(), None)?;
+            assert_eq!(readonly.warnings.len(), 1);
+            assert!(
+                readonly
+                    .edit(std::slice::from_ref(&edited.id), Some("x"), None, false)
+                    .is_err()
+            );
+            assert!(
+                readonly
+                    .organize(std::slice::from_ref(&edited.id), Some("c"), Some(true))
+                    .is_err()
+            );
+            assert!(readonly.practice(&edited.id, true).is_err());
+            assert_eq!(fs::read(&labels_path)?, bad);
+        }
         Ok(())
     }
     #[test]

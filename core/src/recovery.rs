@@ -223,6 +223,7 @@ impl Store {
             tags.entry(id.clone()).or_default().attempts.push(Attempt {
                 started: now(),
                 visits: vec![],
+                ..Attempt::default()
             });
             self.save_tags(tags)
                 .context("Saves loaded successfully, but the replay could not be recorded")?;
@@ -416,6 +417,55 @@ mod tests {
         store.delete_archived(std::slice::from_ref(&start.id))?;
         assert!(store.book.attempts(&start).is_empty());
         assert!(store.book.points.iter().any(|p| p.id == archived_visit.id));
+        Ok(())
+    }
+    #[test]
+    fn load_and_record_preserves_unknown_tag_and_attempt_metadata() -> Result<()> {
+        let temp = crate::tests::temp();
+        let root = &temp.0;
+        fs::create_dir(root.join("saves"))?;
+        let point = Point {
+            name: "WATCHER.autosave".into(),
+            id: format!("WATCHER.autosave-{}", hash(b"replay-meta")),
+            date: 1.,
+            digest: hash(b"replay-meta"),
+            state: serde_json::json!({"seed":3,"floor_num":8,"cards":[]}),
+        };
+        let store = Store::open(root.clone(), root.clone())?;
+        store.persist(&point, b"replay-meta")?;
+        drop(store);
+
+        let labels_path = root.join("labels.json");
+        fs::write(
+            &labels_path,
+            serde_json::to_vec_pretty(&serde_json::json!({
+                (point.id.clone()): {
+                    "label": "Start",
+                    "cleared": false,
+                    "attempts": [{
+                        "started": "2026-12-24 10:00:00 UTC",
+                        "visits": [],
+                        "future_attempt": {"result": "win"}
+                    }],
+                    "future_tag": {"nested": [1, true, null]}
+                }
+            }))?,
+        )?;
+        let mut store = Store::open(root.clone(), root.clone())?;
+        let plan = store.preview_with(Source::Checkpoint(point.id.clone()), |_| {
+            Ok(point.state.clone())
+        })?;
+        store.load_and_record(&plan, || Ok(()))?;
+        let json: Value = serde_json::from_slice(&fs::read(&labels_path)?)?;
+        assert_eq!(json[&point.id]["attempts"].as_array().unwrap().len(), 2);
+        assert_eq!(
+            json[&point.id]["attempts"][0]["future_attempt"],
+            serde_json::json!({"result": "win"})
+        );
+        assert_eq!(
+            json[&point.id]["future_tag"],
+            serde_json::json!({"nested": [1, true, null]})
+        );
         Ok(())
     }
     #[test]
