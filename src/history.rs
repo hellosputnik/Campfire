@@ -73,6 +73,7 @@ impl State {
                         crate::compare::matches_change(self, a, p, kind, term.trim())
                     }),
                     None if q == "is:bookmark" => self.book.tag(p).bookmarked,
+                    None if q == "is:practice" => self.book.tag(p).practice,
                     None => {
                         q.is_empty()
                             || run.4.to_lowercase().contains(&q)

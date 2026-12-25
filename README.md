@@ -41,6 +41,10 @@ In **Run timeline**, choose **Open .run…** to inspect a local Slay the Spire r
 
 The numbered route follows `path_per_floor` (`?` is a mystery room and `—` marks a missing entry). Card choices show the recorded floor, pick or skip, and alternatives. Boss relic choices have no assigned floor. These fields follow [public run history examples](https://github.com/MaT1g3R/Slay-the-Spire-data/tree/097aaf3564c2247835162d267cbc7c55d2c9039e/runs/200-rotating-sample/DEFECT). The viewer only shows recorded paths and choices.
 
+### Practice Checkpoints
+
+Click **Practice** on a checkpoint to keep it handy for another attempt. **File → Show Practice** shows marked checkpoints in History. Search `is:practice` in either tab to find them there. Click **In practice** to unmark one. Practice marks are independent of bookmarks, survive restarts, and protect against bulk archiving. Marking a checkpoint never loads it.
+
 | Action | macOS | Windows |
 | --- | --- | --- |
 | Search | ⌘F | Ctrl+F |

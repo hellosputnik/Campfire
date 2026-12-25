@@ -14,6 +14,8 @@ pub struct Page {
 pub fn actions(s: &State, t: &Style, p: &Point) -> El {
     let id = p.id.clone();
     let bookmark = id.clone();
+    let practice = id.clone();
+    let training = s.book.tag(p).practice;
     let marked = s.book.tag(p).bookmarked;
     row()
         .w_full()
@@ -34,6 +36,16 @@ pub fn actions(s: &State, t: &Style, p: &Point) -> El {
                 }
             }),
         )
+        .child(t.button(
+            "practice",
+            if training { "In practice" } else { "Practice" },
+            if training {
+                Button::Secondary
+            } else {
+                Button::Quiet
+            },
+            move |s| s.send(Job::Practice(practice.clone(), !training)),
+        ))
         .child(t.button(
             "bookmark",
             if marked { "★ Bookmarked" } else { "Bookmark" },

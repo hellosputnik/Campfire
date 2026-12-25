@@ -32,6 +32,7 @@ enum Job {
     Record(String, PathBuf),
     Collect(Vec<String>, String),
     Bookmark(String, bool),
+    Practice(String, bool),
     Note(String, String),
     Archive(Vec<String>, bool),
     Delete(Vec<String>),
@@ -81,6 +82,15 @@ impl Job {
             Self::Bookmark(id, on) => {
                 s.organize(&[id], None, Some(on))?;
                 if on { "Bookmarked" } else { "Bookmark removed" }.into()
+            }
+            Self::Practice(id, on) => {
+                s.practice(&id, on)?;
+                if on {
+                    "Added to practice"
+                } else {
+                    "Removed from practice"
+                }
+                .into()
             }
             Self::Note(id, note) => {
                 s.edit(&[id], Some(&note), None, false)?;
@@ -563,7 +573,9 @@ impl Style {
                             .gap(4.)
                             .child(
                                 line(
-                                    if s.book.tag(p).bookmarked {
+                                    if s.book.tag(p).practice {
+                                        format!("Practice · {}", floor(p))
+                                    } else if s.book.tag(p).bookmarked {
                                         format!("★ {}", floor(p))
                                     } else {
                                         floor(p)
@@ -693,7 +705,7 @@ impl Style {
             .filter(|p| {
                 s.cleared || {
                     let tag = s.book.tag(p);
-                    tag.label.is_empty() && !tag.bookmarked
+                    tag.label.is_empty() && !tag.bookmarked && !tag.practice
                 }
             })
             .map(|p| p.id.clone())
@@ -724,8 +736,9 @@ impl Style {
                     "These {count} will move to Archived. You can return them to History at any time. Your game saves won’t change."
                 );
                 if ids.len() < visible.len() {
-                    question
-                        .push_str(" Bookmarks and checkpoints with notes will stay in History.");
+                    question.push_str(
+                        " Practice checkpoints, bookmarks and notes will stay in History.",
+                    );
                 }
                 (
                     "clear-visible",
@@ -1349,6 +1362,18 @@ fn main() {
         rune::MenuItem::new("Locate Game…", locate)
             .id("locate-game")
             .menu("File"),
+    );
+    let app = app.menu_item(
+        rune::MenuItem::new("Show Practice", |s: &mut State, _: &mut rune::Tx| {
+            if s.note.is_none() && !s.busy {
+                s.end_comparison();
+                s.tab(false);
+                s.filter = None;
+                s.query = TextEdit::new("is:practice");
+            }
+        })
+        .id("show-practice")
+        .menu("File"),
     );
     let app = app.chrome(rune::Chrome {
         full_size_content: false,

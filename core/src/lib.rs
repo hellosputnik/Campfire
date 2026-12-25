@@ -172,6 +172,8 @@ pub struct Tag {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub bookmarked: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub practice: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     deleted: bool,
 }
 #[derive(Clone, Default)]
@@ -412,7 +414,7 @@ impl Store {
                 "Unknown checkpoint"
             );
             let t = tags.entry(id.clone()).or_default();
-            if protect && (!t.label.is_empty() || t.bookmarked) {
+            if protect && (!t.label.is_empty() || t.bookmarked || t.practice) {
                 continue;
             }
             if let Some(l) = label {
@@ -429,6 +431,15 @@ impl Store {
         }
         self.save_tags(tags)?;
         Ok(n)
+    }
+    pub fn practice(&mut self, id: &str, enabled: bool) -> Result<()> {
+        ensure!(
+            self.book.points.iter().any(|p| p.id == id),
+            "Unknown checkpoint"
+        );
+        let mut tags = self.book.tags.clone();
+        tags.entry(id.to_owned()).or_default().practice = enabled;
+        self.save_tags(tags)
     }
     pub fn organize(
         &mut self,
@@ -885,6 +896,13 @@ mod tests {
         store.organize(ids, Some(""), None)?;
         assert_eq!(store.book.collection(&p), "");
         assert!(store.book.tag(&p).bookmarked);
+        store.organize(ids, None, Some(false))?;
+        store.practice(&p.id, true)?;
+        assert_eq!(store.edit(ids, None, Some(true), true)?, 0);
+        drop(store);
+        let store = Store::open(t.0.clone(), None)?;
+        assert!(store.book.tag(&p).practice);
+        assert!(!store.book.tag(&p).bookmarked);
         Ok(())
     }
     #[test]
