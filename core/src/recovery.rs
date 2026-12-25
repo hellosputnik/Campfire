@@ -287,7 +287,10 @@ mod tests {
         assert!(store.link_visit(&a.id, 0, &b.id, true).is_err());
         drop(store);
         let mut store = Store::open(root.clone(), None)?;
-        assert_eq!(store.book.attempts(&a)[0].visits, [b.id.clone()]);
+        assert_eq!(
+            store.book.attempts(&a)[0].visits,
+            std::slice::from_ref(&b.id)
+        );
         store.edit(std::slice::from_ref(&b.id), None, Some(true), false)?;
         store.delete_archived(&[b.id])?;
         assert!(store.book.attempts(&a)[0].visits.is_empty());
@@ -398,7 +401,7 @@ mod tests {
         store.link_visit(&start.id, 0, &other_col_visit.id, false)?;
         assert_eq!(
             store.book.attempts(&start)[0].visits,
-            [archived_visit.id.clone()]
+            std::slice::from_ref(&archived_visit.id)
         );
         assert_eq!(store.book.collection(&other_col_visit), "Branch B");
         drop(store);
@@ -406,11 +409,11 @@ mod tests {
         assert_eq!(store.book.attempts(&start).len(), 2);
         assert_eq!(
             store.book.attempts(&start)[0].visits,
-            [archived_visit.id.clone()]
+            std::slice::from_ref(&archived_visit.id)
         );
         assert_eq!(
             store.book.attempts(&start)[1].visits,
-            [archived_visit.id.clone()]
+            std::slice::from_ref(&archived_visit.id)
         );
         // Deleting a starting checkpoint removes its replay history while keeping visits intact.
         store.edit(std::slice::from_ref(&start.id), None, Some(true), false)?;

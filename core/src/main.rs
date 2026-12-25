@@ -25,19 +25,17 @@ fn main() -> Result<()> {
             std::thread::sleep(std::time::Duration::from_millis(600))
         },
         "list" | "cleared" => {
+            let query = args.get(1).map_or("", String::as_str).trim().to_lowercase();
+            let cleared = args.first().is_some_and(|a| a == "cleared");
             for p in &s.book.points {
-                if s.book.matches(
-                    p,
-                    args.get(1).map_or("", String::as_str),
-                    args.first().is_some_and(|a| a == "cleared"),
-                ) {
+                if s.book.matches_query(p, &query, cleared) {
                     println!(
                         "{}   {}   {}   {}   {}",
                         p.id,
                         p.title(),
                         p.room(),
                         p.when(),
-                        s.book.tag(p).label
+                        s.book.label(p)
                     )
                 }
             }

@@ -459,7 +459,10 @@ mod tests {
         let tag1 = reopened.book.tag(&p1);
         assert!(tag1.bookmarked && tag1.practice && tag1.collection == "Secret Collection");
         assert_eq!(reopened.book.attempts(&p1).len(), 1);
-        assert_eq!(reopened.book.attempts(&p1)[0].visits, [p2.id.clone()]);
+        assert_eq!(
+            reopened.book.attempts(&p1)[0].visits,
+            std::slice::from_ref(&p2.id)
+        );
         let tag2 = reopened.book.tag(&p2);
         assert!(tag2.cleared && tag2.label == "Private boss note");
         drop(reopened);

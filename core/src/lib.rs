@@ -11,11 +11,82 @@ use std::{
 };
 
 fn hash(data: &[u8]) -> String {
-    ring::digest::digest(&ring::digest::SHA256, data)
-        .as_ref()
-        .iter()
-        .map(|v| format!("{v:02x}"))
-        .collect()
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let digest = ring::digest::digest(&ring::digest::SHA256, data);
+    let mut out = String::with_capacity(64);
+    for &byte in digest.as_ref() {
+        out.push(HEX[(byte >> 4) as usize] as char);
+        out.push(HEX[(byte & 0x0f) as usize] as char);
+    }
+    out
+}
+fn matches_digest(hex: &str, data: &[u8]) -> bool {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    if hex.len() != 64 {
+        return false;
+    }
+    let digest = ring::digest::digest(&ring::digest::SHA256, data);
+    let bytes = hex.as_bytes();
+    for (i, &byte) in digest.as_ref().iter().enumerate() {
+        if bytes[i * 2] != HEX[(byte >> 4) as usize]
+            || bytes[i * 2 + 1] != HEX[(byte & 0x0f) as usize]
+        {
+            return false;
+        }
+    }
+    true
+}
+struct StackBuf<const N: usize> {
+    buf: [u8; N],
+    len: usize,
+}
+impl<const N: usize> StackBuf<N> {
+    fn new() -> Self {
+        Self {
+            buf: [0; N],
+            len: 0,
+        }
+    }
+    fn as_str(&self) -> &str {
+        std::str::from_utf8(&self.buf[..self.len]).unwrap_or("")
+    }
+}
+impl<const N: usize> std::fmt::Write for StackBuf<N> {
+    fn write_str(&mut self, s: &str) -> std::fmt::Result {
+        let bytes = s.as_bytes();
+        if self.len + bytes.len() > N {
+            return Err(std::fmt::Error);
+        }
+        self.buf[self.len..self.len + bytes.len()].copy_from_slice(bytes);
+        self.len += bytes.len();
+        Ok(())
+    }
+}
+fn contains_lower(haystack: &str, needle_lower: &str) -> bool {
+    if needle_lower.is_empty() {
+        return true;
+    }
+    if needle_lower.is_ascii() && haystack.is_ascii() {
+        let h = haystack.as_bytes();
+        let n = needle_lower.as_bytes();
+        if n.len() > h.len() {
+            return false;
+        }
+        let first = n[0];
+        let limit = h.len() - n.len();
+        for i in 0..=limit {
+            if h[i].to_ascii_lowercase() == first
+                && h[i + 1..i + n.len()]
+                    .iter()
+                    .zip(&n[1..])
+                    .all(|(&a, &b)| a.to_ascii_lowercase() == b)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+    haystack.to_lowercase().contains(needle_lower)
 }
 fn valid(n: &str) -> bool {
     let Some(s) = n.strip_suffix(".autosave") else {
@@ -74,10 +145,13 @@ impl Point {
             })
     }
     pub fn verify(&self, b: &[u8]) -> Result<()> {
+        let id_matches = self
+            .id
+            .strip_prefix(&self.name)
+            .and_then(|rest| rest.strip_prefix('-'))
+            == Some(self.digest.as_str());
         ensure!(
-            valid(&self.name)
-                && self.digest == hash(b)
-                && self.id == format!("{}-{}", self.name, self.digest),
+            valid(&self.name) && id_matches && matches_digest(&self.digest, b),
             "Invalid checkpoint identity or digest"
         );
         ensure!(
@@ -97,19 +171,21 @@ impl Point {
             self.state["floor_num"]
         )
     }
-    pub fn seed(&self) -> String {
+    fn seed_str<'a>(&self, buf: &'a mut [u8; 16]) -> &'a str {
         let mut n = self.state["seed"].as_i64().unwrap_or(0) as u64;
-        let mut out = String::new();
+        let mut pos = buf.len();
         loop {
-            out.insert(
-                0,
-                b"0123456789ABCDEFGHIJKLMNPQRSTUVWXYZ"[(n % 35) as usize] as char,
-            );
+            pos -= 1;
+            buf[pos] = b"0123456789ABCDEFGHIJKLMNPQRSTUVWXYZ"[(n % 35) as usize];
             n /= 35;
             if n == 0 {
-                return out;
+                return std::str::from_utf8(&buf[pos..]).unwrap();
             }
         }
+    }
+    pub fn seed(&self) -> String {
+        let mut buf = [0u8; 16];
+        self.seed_str(&mut buf).to_owned()
     }
     pub fn when(&self) -> String {
         time::OffsetDateTime::from_unix_timestamp(self.date as i64 + 978307200)
@@ -122,7 +198,7 @@ impl Point {
             })
             .unwrap_or_default()
     }
-    pub fn room(&self) -> String {
+    fn room_parts(&self) -> (&str, &'static str) {
         let r = self.state["current_room"]
             .as_str()
             .unwrap_or("Room")
@@ -139,17 +215,18 @@ impl Point {
             "TreasureRoom" => "Treasure",
             _ => r,
         };
-        format!(
-            "{}{}",
-            kind,
-            if self.state["post_combat"] == true {
-                " · After combat"
-            } else if r.starts_with("MonsterRoom") {
-                " · Before combat"
-            } else {
-                ""
-            }
-        )
+        let suffix = if self.state["post_combat"] == true {
+            " · After combat"
+        } else if r.starts_with("MonsterRoom") {
+            " · Before combat"
+        } else {
+            ""
+        };
+        (kind, suffix)
+    }
+    pub fn room(&self) -> String {
+        let (kind, suffix) = self.room_parts();
+        format!("{kind}{suffix}")
     }
     pub fn cards(&self) -> Vec<String> {
         self.state["cards"]
@@ -220,24 +297,212 @@ impl Book {
     pub fn collection(&self, p: &Point) -> &str {
         self.tags.get(&p.id).map_or("", |t| &t.collection)
     }
+    pub fn label(&self, p: &Point) -> &str {
+        self.tags.get(&p.id).map_or("", |t| &t.label)
+    }
+    pub fn is_cleared(&self, p: &Point) -> bool {
+        self.tags.get(&p.id).is_some_and(|t| t.cleared)
+    }
+    pub fn is_bookmarked(&self, p: &Point) -> bool {
+        self.tags.get(&p.id).is_some_and(|t| t.bookmarked)
+    }
+    pub fn is_practice(&self, p: &Point) -> bool {
+        self.tags.get(&p.id).is_some_and(|t| t.practice)
+    }
+    pub fn tag_ref(&self, p: &Point) -> Option<&Tag> {
+        self.tags.get(&p.id)
+    }
     pub fn tag(&self, p: &Point) -> Tag {
         self.tags.get(&p.id).cloned().unwrap_or_default()
     }
     pub fn matches(&self, p: &Point, q: &str, cleared: bool) -> bool {
-        let t = self.tag(p);
-        t.cleared == cleared
-            && (q.trim().is_empty()
-                || format!(
-                    "{} {} {} {} {} {}",
-                    p.title(),
-                    p.seed(),
-                    p.room(),
-                    t.label,
-                    p.cards().join(" "),
-                    p.state["relics"]
-                )
-                .to_lowercase()
-                .contains(&q.trim().to_lowercase()))
+        let tag = self.tags.get(&p.id);
+        if tag.is_some_and(|t| t.cleared) != cleared {
+            return false;
+        }
+        let trimmed = q.trim();
+        if trimmed.is_empty() {
+            return true;
+        }
+        let needle = trimmed.to_lowercase();
+        let label = tag.map_or("", |t| t.label.as_str());
+        Self::matches_text_lower_with_label(p, label, &needle)
+    }
+    pub fn matches_query(&self, p: &Point, query_lower: &str, cleared: bool) -> bool {
+        let tag = self.tags.get(&p.id);
+        if tag.is_some_and(|t| t.cleared) != cleared {
+            return false;
+        }
+        if query_lower.is_empty() {
+            return true;
+        }
+        let label = tag.map_or("", |t| t.label.as_str());
+        Self::matches_text_lower_with_label(p, label, query_lower)
+    }
+    fn field_matches(p: &Point, label: &str, needle: &str) -> bool {
+        use std::fmt::Write as _;
+
+        if !label.is_empty() && contains_lower(label, needle) {
+            return true;
+        }
+
+        // Title: "{name}   /   Floor {floor_num}"
+        let stem = p.name.trim_end_matches(".autosave");
+        let mut title_buf = StackBuf::<96>::new();
+        let floor_val = &p.state["floor_num"];
+        let title_ok = match (stem.split_once("THE_SILENT"), floor_val.as_i64()) {
+            (Some((prefix, rest)), Some(floor)) => {
+                write!(title_buf, "{prefix}Silent{rest}   /   Floor {floor}").is_ok()
+            }
+            (None, Some(floor)) => write!(title_buf, "{stem}   /   Floor {floor}").is_ok(),
+            (Some((prefix, rest)), None) => {
+                write!(title_buf, "{prefix}Silent{rest}   /   Floor {floor_val}").is_ok()
+            }
+            (None, None) => write!(title_buf, "{stem}   /   Floor {floor_val}").is_ok(),
+        };
+        if title_ok {
+            if contains_lower(title_buf.as_str(), needle) {
+                return true;
+            }
+        } else if contains_lower(&p.title(), needle) {
+            return true;
+        }
+
+        // Room: "{kind}{suffix}" where suffix is "", " · After combat", or " · Before combat"
+        let (kind, suffix) = p.room_parts();
+        if suffix.is_empty() {
+            if contains_lower(kind, needle) {
+                return true;
+            }
+        } else if !needle.contains('·') {
+            let ascii_suffix = suffix.strip_prefix(" · ").unwrap_or(suffix);
+            if contains_lower(kind, needle) || contains_lower(ascii_suffix, needle) {
+                return true;
+            }
+            if needle.contains(' ') {
+                let mut room_buf = StackBuf::<96>::new();
+                if write!(room_buf, "{kind}{suffix}").is_ok() {
+                    if contains_lower(room_buf.as_str(), needle) {
+                        return true;
+                    }
+                } else if contains_lower(&p.room(), needle) {
+                    return true;
+                }
+            }
+        } else {
+            let mut room_buf = StackBuf::<96>::new();
+            if write!(room_buf, "{kind}{suffix}").is_ok() {
+                if contains_lower(room_buf.as_str(), needle) {
+                    return true;
+                }
+            } else if contains_lower(&p.room(), needle) {
+                return true;
+            }
+        }
+
+        // Seed (base-35 ASCII)
+        let mut seed_buf = [0u8; 16];
+        if contains_lower(p.seed_str(&mut seed_buf), needle) {
+            return true;
+        }
+
+        // Cards: only inspect upgrades if needle contains '+', '-', or a digit.
+        let need_upgrades = needle
+            .bytes()
+            .any(|b| b == b'+' || b == b'-' || b.is_ascii_digit());
+        let check_plus = needle.contains('+');
+        if let Some(cards) = p.state["cards"].as_array() {
+            for v in cards {
+                let (id, upgrades) = if let Some(obj) = v.as_object() {
+                    let mut title = None;
+                    let mut card_id = None;
+                    let mut up = 0i64;
+                    for (k, val) in obj {
+                        match k.as_str() {
+                            "title" => title = val.as_str(),
+                            "id" => card_id = val.as_str(),
+                            "upgrades" if need_upgrades => up = val.as_i64().unwrap_or(0),
+                            _ => {}
+                        }
+                    }
+                    (title.or(card_id).unwrap_or("?"), up)
+                } else {
+                    ("?", 0)
+                };
+                if !need_upgrades || upgrades == 0 || (upgrades == 1 && !check_plus) {
+                    if contains_lower(id, needle) {
+                        return true;
+                    }
+                } else {
+                    let mut card_buf = StackBuf::<128>::new();
+                    let ok = if upgrades == 1 {
+                        write!(card_buf, "{id}+").is_ok()
+                    } else {
+                        write!(card_buf, "{id}+{upgrades}").is_ok()
+                    };
+                    if ok {
+                        if contains_lower(card_buf.as_str(), needle) {
+                            return true;
+                        }
+                    } else {
+                        let formatted = if upgrades == 1 {
+                            format!("{id}+")
+                        } else {
+                            format!("{id}+{upgrades}")
+                        };
+                        if contains_lower(&formatted, needle) {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+
+        // Relics (formatted as JSON in original search)
+        let has_json_punct = needle
+            .bytes()
+            .any(|b| matches!(b, b'[' | b']' | b',' | b'"' | b'\\'));
+        if !has_json_punct
+            && let Some(relics) = p.state["relics"].as_array()
+            && relics.iter().all(Value::is_string)
+        {
+            for v in relics {
+                if let Some(s) = v.as_str()
+                    && contains_lower(s, needle)
+                {
+                    return true;
+                }
+            }
+        } else if contains_lower(&p.state["relics"].to_string(), needle) {
+            return true;
+        }
+
+        false
+    }
+    fn matches_text_lower_with_label(p: &Point, label: &str, needle: &str) -> bool {
+        if Self::field_matches(p, label, needle) {
+            return true;
+        }
+        // Only a query containing an ASCII space can span across space-joined fields.
+        if !needle.contains(' ') {
+            return false;
+        }
+        // Check words from last to first so common prefixes like "floor" don't force extra scans.
+        for word in needle.split(' ').rev().filter(|w| !w.is_empty()) {
+            if !Self::field_matches(p, label, word) {
+                return false;
+            }
+        }
+        let full = format!(
+            "{} {} {} {} {} {}",
+            p.title(),
+            p.seed(),
+            p.room(),
+            label,
+            p.cards().join(" "),
+            p.state["relics"]
+        );
+        contains_lower(&full, needle)
     }
 }
 pub struct Store {
@@ -350,50 +615,146 @@ impl Store {
         }
         let before = self.book.points.len();
         let mut known: HashSet<_> = self.book.points.iter().map(|p| p.id.clone()).collect();
+        if local {
+            self.import_local(dir, &mut known)?;
+            self.sort();
+            return Ok(self.book.points.len() - before);
+        }
         let entries = fs::read_dir(dir)?;
         for f in entries {
             let result = match f {
                 Ok(entry) => {
                     let path = entry.path();
-                    self.import_entry(&path, local, &mut known)
+                    self.import_entry(&path, &mut known)
                         .with_context(|| format!("Skipped {}", path.display()))
                 }
                 Err(e) => Err(e.into()),
             };
             if let Err(e) = result {
-                if !local {
-                    self.sort();
-                    return Err(e);
-                }
-                self.warnings.push(format!("{e:#}"));
+                self.sort();
+                return Err(e);
             }
         }
         self.sort();
         Ok(self.book.points.len() - before)
     }
-    fn import_entry(
-        &mut self,
-        path: &Path,
-        local: bool,
-        known: &mut HashSet<String>,
-    ) -> Result<()> {
-        // Finish interrupted deletes only in our own checkpoint directory.
-        if local
-            && matches!(
+    fn import_local(&mut self, dir: &Path, known: &mut HashSet<String>) -> Result<()> {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let dir_is_dir = fs::symlink_metadata(dir)
+            .map(|m| m.is_dir())
+            .unwrap_or(false);
+        let mut json_paths = Vec::new();
+        for f in fs::read_dir(dir)? {
+            let entry = match f {
+                Ok(entry) => entry,
+                Err(e) => {
+                    self.warnings.push(format!("{e:#}"));
+                    continue;
+                }
+            };
+            let path = entry.path();
+            // Finish interrupted deletes only in our own checkpoint directory.
+            if matches!(
                 path.extension().and_then(|v| v.to_str()),
                 Some("json" | "save")
-            )
-            && let Some(id) = path.file_stem().and_then(|v| v.to_str())
-            && self.deleted(id)
-            && valid_id(id)
-        {
+            ) && let Some(id) = path.file_stem().and_then(|v| v.to_str())
+                && self.deleted(id)
+                && valid_id(id)
+            {
+                let res = (|| -> Result<()> {
+                    ensure!(dir_is_dir, "Invalid checkpoint directory");
+                    fs::remove_file(&path)?;
+                    Ok(())
+                })()
+                .with_context(|| format!("Skipped {}", path.display()));
+                if let Err(e) = res {
+                    self.warnings.push(format!("{e:#}"));
+                }
+                continue;
+            }
+            if path.extension().is_some_and(|x| x == "json") {
+                json_paths.push(path);
+            }
+        }
+
+        let load_one = |path: &Path| -> Result<Point> {
+            let p: Point = serde_json::from_slice(&fs::read(path)?).context("Invalid index")?;
             ensure!(
-                fs::symlink_metadata(path.parent().context("Missing archive directory")?)?.is_dir(),
-                "Invalid checkpoint directory"
+                path.file_stem() == Some(p.id.as_ref()),
+                "Index filename mismatch"
             );
-            fs::remove_file(path)?;
+            let data = fs::read(path.with_extension("save"))?;
+            p.verify(&data)?;
+            Ok(p)
+        };
+
+        let threads = std::thread::available_parallelism()
+            .map_or(1, |n| n.get())
+            .min(json_paths.len().max(1));
+
+        if json_paths.len() < 32 || threads <= 1 {
+            for path in &json_paths {
+                match load_one(path).with_context(|| format!("Skipped {}", path.display())) {
+                    Ok(p) => {
+                        if known.insert(p.id.clone()) {
+                            self.book.points.push(p);
+                        }
+                    }
+                    Err(e) => self.warnings.push(format!("{e:#}")),
+                }
+            }
             return Ok(());
         }
+
+        let next = AtomicUsize::new(0);
+        let paths_ref = &json_paths;
+        let next_ref = &next;
+        let mut batches: Vec<Vec<(usize, Result<Point>)>> = std::thread::scope(|scope| {
+            let mut handles = Vec::with_capacity(threads);
+            for _ in 0..threads {
+                handles.push(scope.spawn(move || {
+                    let mut out = Vec::new();
+                    loop {
+                        let start = next_ref.fetch_add(16, Ordering::Relaxed);
+                        if start >= paths_ref.len() {
+                            break;
+                        }
+                        let end = (start + 16).min(paths_ref.len());
+                        for (offset, path) in paths_ref[start..end].iter().enumerate() {
+                            let res = load_one(path)
+                                .with_context(|| format!("Skipped {}", path.display()));
+                            out.push((start + offset, res));
+                        }
+                    }
+                    out
+                }));
+            }
+            handles
+                .into_iter()
+                .map(|h| h.join().expect("checkpoint loader worker panicked"))
+                .collect()
+        });
+
+        let mut ordered: Vec<(usize, Result<Point>)> = Vec::with_capacity(json_paths.len());
+        for batch in &mut batches {
+            ordered.append(batch);
+        }
+        ordered.sort_unstable_by_key(|(idx, _)| *idx);
+        self.book.points.reserve(ordered.len());
+        for (_, result) in ordered {
+            match result {
+                Ok(p) => {
+                    if known.insert(p.id.clone()) {
+                        self.book.points.push(p);
+                    }
+                }
+                Err(e) => self.warnings.push(format!("{e:#}")),
+            }
+        }
+        Ok(())
+    }
+    fn import_entry(&mut self, path: &Path, known: &mut HashSet<String>) -> Result<()> {
         if path.extension().is_none_or(|x| x != "json") {
             return Ok(());
         }
@@ -407,14 +768,12 @@ impl Store {
         }
         let data = fs::read(path.with_extension("save"))?;
         p.verify(&data)?;
-        if !local {
-            self.persist(&p, &data)?;
-            // An explicit import can bring back a previously deleted checkpoint.
-            if self.deleted(&p.id) {
-                let mut tags = self.book.tags.clone();
-                tags.remove(&p.id);
-                self.save_tags(tags)?;
-            }
+        self.persist(&p, &data)?;
+        // An explicit import can bring back a previously deleted checkpoint.
+        if self.deleted(&p.id) {
+            let mut tags = self.book.tags.clone();
+            tags.remove(&p.id);
+            self.save_tags(tags)?;
         }
         known.insert(p.id.clone());
         self.book.points.push(p);
@@ -442,13 +801,16 @@ impl Store {
         clear: Option<bool>,
         protect: bool,
     ) -> Result<usize> {
+        let known: Option<HashSet<&str>> =
+            (ids.len() > 1).then(|| self.book.points.iter().map(|p| p.id.as_str()).collect());
         let mut tags = self.book.tags.clone();
         let mut n = 0;
         for id in ids {
-            ensure!(
-                self.book.points.iter().any(|p| p.id == *id),
-                "Unknown checkpoint"
-            );
+            let exists = match &known {
+                Some(set) => set.contains(id.as_str()),
+                None => self.book.points.iter().any(|p| p.id == *id),
+            };
+            ensure!(exists, "Unknown checkpoint");
             let t = tags.entry(id.clone()).or_default();
             if protect && (!t.label.is_empty() || t.bookmarked || t.practice) {
                 continue;
@@ -560,6 +922,13 @@ impl Store {
             fs::symlink_metadata(&dir)?.is_dir(),
             "Invalid checkpoint directory"
         );
+        let by_id: Option<HashMap<&str, &Point>> = (targets.len() > 1).then(|| {
+            self.book
+                .points
+                .iter()
+                .map(|p| (p.id.as_str(), p))
+                .collect()
+        });
         let mut tags = self.book.tags.clone();
         let mut files = Vec::new();
         for id in &targets {
@@ -567,12 +936,11 @@ impl Store {
                 valid_id(id) && tags.get(*id).is_some_and(|t| t.cleared && !t.deleted),
                 "Only archived checkpoints can be deleted"
             );
-            let p = self
-                .book
-                .points
-                .iter()
-                .find(|p| p.id == *id)
-                .context("Unknown checkpoint")?;
+            let p = match &by_id {
+                Some(map) => map.get(id).copied(),
+                None => self.book.points.iter().find(|p| p.id == *id),
+            }
+            .context("Unknown checkpoint")?;
             let index = dir.join(format!("{id}.json"));
             let data = dir.join(format!("{id}.save"));
             ensure!(
@@ -1237,9 +1605,9 @@ mod tests {
         assert!(store.delete_archived(&["../labels".to_owned()]).is_err());
         assert!(file(0, "save").exists() && file(0, "json").exists());
         assert_eq!(store.delete_archived(&ids[..2])?, 2);
-        for i in 0..2 {
+        for (i, id) in ids.iter().take(2).enumerate() {
             assert!(!file(i, "json").exists() && !file(i, "save").exists());
-            assert!(store.book.tags[&ids[i]].label.is_empty());
+            assert!(store.book.tags[id].label.is_empty());
         }
         drop(store);
         // Simulate interruption between removing an index and its paired data.
@@ -1520,6 +1888,249 @@ mod tests {
             );
             assert!(readonly.practice(&edited.id, true).is_err());
             assert_eq!(fs::read(&labels_path)?, bad);
+        }
+        Ok(())
+    }
+    #[test]
+    fn parallel_open_preserves_order_warnings_and_interrupted_delete_cleanup() -> Result<()> {
+        let t = temp();
+        let dir = t.0.join("Checkpoints");
+        fs::create_dir_all(&dir)?;
+
+        let mut expected_ids = Vec::new();
+        let mut labels = BTreeMap::new();
+        for idx in 0..64usize {
+            let hero = [
+                "IRONCLAD.autosave",
+                "1_THE_SILENT.autosave",
+                "2_DEFECT.autosave",
+                "WATCHER.autosave",
+            ][idx % 4];
+            let raw = format!("parallel-checkpoint-{idx:03}");
+            let digest = hash(raw.as_bytes());
+            let id = format!("{hero}-{digest}");
+            let p = Point {
+                id: id.clone(),
+                name: hero.into(),
+                date: 1000.0 + idx as f64,
+                digest,
+                state: serde_json::json!({
+                    "seed": 100 + idx as i64,
+                    "floor_num": (idx % 50) + 1,
+                    "cards": [{"id": "Strike_R"}],
+                    "relics": ["Anchor"]
+                }),
+            };
+            fs::write(dir.join(format!("{id}.save")), raw.as_bytes())?;
+            fs::write(dir.join(format!("{id}.json")), serde_json::to_vec(&p)?)?;
+            expected_ids.push(id.clone());
+            if idx == 0 {
+                labels.insert(
+                    id,
+                    serde_json::json!({
+                        "label": "Keep me",
+                        "cleared": false,
+                        "future_nested": {"ok": [1, true]}
+                    }),
+                );
+            }
+        }
+        expected_ids.reverse();
+
+        // Add 4 damaged entries to verify warnings are preserved across parallel workers.
+        let tampered = fixture(b"tampered-original");
+        fs::write(dir.join(format!("{}.save", tampered.id)), b"tampered-bytes")?;
+        fs::write(
+            dir.join(format!("{}.json", tampered.id)),
+            serde_json::to_vec(&tampered)?,
+        )?;
+        let missing_save = fixture(b"missing-save");
+        fs::write(
+            dir.join(format!("{}.json", missing_save.id)),
+            serde_json::to_vec(&missing_save)?,
+        )?;
+        let mismatch = fixture(b"mismatch");
+        fs::write(dir.join("wrong-name.json"), serde_json::to_vec(&mismatch)?)?;
+        fs::write(dir.join("corrupt.json"), b"{not valid json")?;
+
+        // Add stray files for a deleted tombstone to verify interrupted delete cleanup.
+        let deleted = fixture(b"deleted-stray");
+        let stray_save = dir.join(format!("{}.save", deleted.id));
+        let stray_json = dir.join(format!("{}.json", deleted.id));
+        fs::write(&stray_save, b"deleted-stray")?;
+        fs::write(&stray_json, serde_json::to_vec(&deleted)?)?;
+        labels.insert(
+            deleted.id.clone(),
+            serde_json::json!({"label": "", "cleared": false, "deleted": true}),
+        );
+
+        fs::write(t.0.join("labels.json"), serde_json::to_vec_pretty(&labels)?)?;
+
+        let mut store = Store::open(t.0.clone(), None)?;
+        assert_eq!(store.book.points.len(), 64);
+        assert_eq!(store.warnings.len(), 4);
+        assert!(!stray_save.exists() && !stray_json.exists());
+        let actual_ids: Vec<_> = store.book.points.iter().map(|p| p.id.clone()).collect();
+        assert_eq!(actual_ids, expected_ids);
+
+        // Bulk edit rejects unknown IDs atomically without mutating tags.
+        let bad_bulk = vec![expected_ids[0].clone(), "unknown-id".into()];
+        assert!(store.edit(&bad_bulk, None, Some(true), false).is_err());
+        assert!(!store.book.is_cleared(&store.book.points[0]));
+
+        // Bulk archive + bulk delete work across >1 IDs and preserve unknown metadata.
+        let bulk_ids = expected_ids[1..5].to_vec();
+        assert_eq!(store.edit(&bulk_ids, None, Some(true), false)?, 4);
+        assert_eq!(store.delete_archived(&bulk_ids)?, 4);
+        assert_eq!(store.book.points.len(), 60);
+
+        let raw_labels: Value = serde_json::from_slice(&fs::read(t.0.join("labels.json"))?)?;
+        assert_eq!(
+            raw_labels[expected_ids.last().unwrap()]["future_nested"],
+            serde_json::json!({"ok": [1, true]})
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn search_matches_reference_across_fields_unicode_and_boundaries() -> Result<()> {
+        let t = temp();
+        let mut store = Store::open(t.0.clone(), None)?;
+        let points = [
+            Point {
+                id: format!("1_THE_SILENT.autosave-{}", hash(b"s1")),
+                name: "1_THE_SILENT.autosave".into(),
+                date: 10.,
+                digest: hash(b"s1"),
+                state: serde_json::json!({
+                    "seed": 424242,
+                    "floor_num": 16,
+                    "current_room": "com.megacrit.cardcrawl.rooms.MonsterRoomElite",
+                    "post_combat": true,
+                    "cards": [
+                        {"id": "Strike_G", "upgrades": 0},
+                        {"id": "Footwork", "upgrades": 1},
+                        {"id": "Searing Blow", "upgrades": 4}
+                    ],
+                    "relics": ["Ring of the Snake", "Bag of Preparation"]
+                }),
+            },
+            Point {
+                id: format!("IRONCLAD.autosave-{}", hash(b"s2")),
+                name: "IRONCLAD.autosave".into(),
+                date: 20.,
+                digest: hash(b"s2"),
+                state: serde_json::json!({
+                    "seed": -56,
+                    "floor_num": 3,
+                    "current_room": "com.megacrit.cardcrawl.rooms.MonsterRoom",
+                    "post_combat": false,
+                    "cards": [{"title": "Bash", "upgrades": 1}, {"id": "Defend_R"}],
+                    "relics": null
+                }),
+            },
+            Point {
+                id: format!("WATCHER.autosave-{}", hash(b"s3")),
+                name: "WATCHER.autosave".into(),
+                date: 30.,
+                digest: hash(b"s3"),
+                state: serde_json::json!({
+                    "seed": 0,
+                    "floor_num": 50,
+                    "current_room": "com.megacrit.cardcrawl.rooms.RestRoom",
+                    "cards": [{"id": "Eruption", "upgrades": 1}, {"id": "Vigilance"}],
+                    "relics": ["PureWater", "Lantern"]
+                }),
+            },
+        ];
+        for (p, raw) in points
+            .iter()
+            .zip([b"s1".as_slice(), b"s2".as_slice(), b"s3".as_slice()])
+        {
+            store.persist(p, raw)?;
+            store.book.points.push(p.clone());
+        }
+        store.edit(
+            std::slice::from_ref(&points[0].id),
+            Some("Boss thử prep"),
+            Some(false),
+            false,
+        )?;
+        store.edit(
+            std::slice::from_ref(&points[2].id),
+            Some("Campfire split"),
+            Some(true),
+            false,
+        )?;
+
+        let reference = |book: &Book, p: &Point, q: &str, cleared: bool| -> bool {
+            let tag = book.tag(p);
+            tag.cleared == cleared
+                && (q.trim().is_empty()
+                    || format!(
+                        "{} {} {} {} {} {}",
+                        p.title(),
+                        p.seed(),
+                        p.room(),
+                        tag.label,
+                        p.cards().join(" "),
+                        p.state["relics"]
+                    )
+                    .to_lowercase()
+                    .contains(&q.trim().to_lowercase()))
+        };
+
+        let seed0 = points[0].seed();
+        let cross_title_seed = format!("floor 16 {seed0}");
+        let queries = [
+            "",
+            "   ",
+            "silent",
+            "1_silent",
+            "Floor 16",
+            "floor 16",
+            "1_silent   /   floor 16",
+            &cross_title_seed,
+            "elite",
+            "after combat",
+            "before combat",
+            "elite · after",
+            "boss thử",
+            "thử prep",
+            "footwork+",
+            "footwork",
+            "searing blow+4",
+            "+4",
+            "4",
+            "strike_g footwork+",
+            "bag of preparation",
+            "[\"purewater\"",
+            "\",\"lantern",
+            "null",
+            "campfire",
+            "zzzznomatch",
+            "boss prep 6 floor",
+        ];
+
+        for cleared in [false, true] {
+            for q in queries {
+                let q_lower = q.trim().to_lowercase();
+                for p in &store.book.points {
+                    let expected = reference(&store.book, p, q, cleared);
+                    assert_eq!(
+                        store.book.matches(p, q, cleared),
+                        expected,
+                        "Book::matches mismatch for q={q:?} cleared={cleared} id={}",
+                        p.id
+                    );
+                    assert_eq!(
+                        store.book.matches_query(p, &q_lower, cleared),
+                        expected,
+                        "Book::matches_query mismatch for q={q:?} cleared={cleared} id={}",
+                        p.id
+                    );
+                }
+            }
         }
         Ok(())
     }
