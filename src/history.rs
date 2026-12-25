@@ -193,6 +193,8 @@ pub fn key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
     match e.key {
         Key::Escape if s.plan.is_some() => s.plan = None,
         _ if s.plan.is_some() => return false,
+        Key::Escape if s.health.is_some() => s.health = None,
+        _ if s.health.is_some() => return false,
         Key::Escape if s.journey.is_some() => s.journey = None,
         _ if s.journey.is_some() => return false,
         Key::Escape if s.pending.is_some() => s.pending = None,
@@ -484,6 +486,48 @@ mod tests {
         }
         rt.state.query = rune::TextEdit::new("gained:Anchor");
         assert_eq!(rt.state.history().count, 0);
+    }
+    #[test]
+    fn health_browser_is_read_only_until_review() {
+        let mut rt = sized_fixture((840., 560.), true);
+        let (tx, rx) = std::sync::mpsc::channel();
+        rt.state.tx = Some(tx);
+        rt.frame(0.);
+        click(&mut rt, "health");
+        let health = rx.try_recv().unwrap();
+        assert!(matches!(health, Job::Health));
+        let root =
+            std::env::temp_dir().join(format!("campfire-ui-recovery-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let folder = root.join("Before restore/attempt");
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("WATCHER.autosave");
+        std::fs::write(&file, b"fixture").unwrap();
+        let mut store = crate::Store::open(root.clone(), root.clone()).unwrap();
+        let mut reply = crate::Reply::default();
+        health.apply(&mut store, &mut reply).unwrap();
+        drop(store);
+        assert_eq!(std::fs::read(file).unwrap(), b"fixture");
+        std::fs::remove_dir_all(root).unwrap();
+        rt.update(move |s, _| {
+            s.busy = false;
+            s.health = reply.health;
+        });
+        rt.frame(0.);
+        rt.frame(0.4);
+        assert!(rt.state.health.is_some());
+        assert!(rt.find("refresh-health").is_some());
+        assert!(rt.find("restore").is_none());
+        assert!(rt.overflow_warnings().is_empty());
+        click(&mut rt, "review-copy-0");
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(Job::Preview(campfire_core::recovery::Source::Copy(_)))
+        ));
+        rt.state.busy = false;
+        press(&mut rt, Key::Escape);
+        assert!(rt.find("restore").is_some());
+        assert!(rx.try_recv().is_err());
     }
     #[test]
     fn record_picker_targets_open_timeline() {

@@ -58,7 +58,7 @@ pub fn now() -> String {
 }
 
 impl Store {
-    pub fn copies(&self) -> Result<Vec<CopyInfo>> {
+    pub fn copies(&self, warnings: &mut Vec<String>) -> Result<Vec<CopyInfo>> {
         let dir = self.root.join("Before restore");
         if !dir.try_exists()? {
             return Ok(vec![]);
@@ -69,47 +69,55 @@ impl Store {
         );
         let mut copies = vec![];
         for entry in fs::read_dir(&dir)? {
-            let entry = entry?;
-            if !entry.file_type()?.is_dir() {
-                continue;
-            }
-            let folder = entry.path();
-            let manifest = folder.join("restore-completed.json");
-            let record: Option<Value> = if manifest.try_exists()? {
-                Some(serde_json::from_slice(
-                    &prior(&manifest)?.context("Missing restore record")?,
-                )?)
-            } else {
-                None
-            };
-            for file in fs::read_dir(&folder)? {
-                let file = file?;
-                let filename = file.file_name().to_string_lossy().into_owned();
-                let name = filename.strip_suffix(".backUp").unwrap_or(&filename);
-                if !valid(name) || !file.file_type()?.is_file() {
-                    continue;
+            let result = (|| -> Result<()> {
+                let entry = entry?;
+                if !entry.file_type()?.is_dir() {
+                    return Ok(());
                 }
-                let path = file.path();
-                let digest = hash(&fs::read(&path)?);
-                if let Some(record) = &record {
-                    let key = if filename == name {
-                        "prior_primary_sha256"
-                    } else {
-                        "prior_backup_sha256"
-                    };
-                    ensure!(
-                        record["name"] == name && record[key] == digest,
-                        "Recovery copy failed verification: {}",
-                        path.display()
-                    );
+                let folder = entry.path();
+                let manifest = folder.join("restore-completed.json");
+                let record: Option<Value> = if manifest.try_exists()? {
+                    Some(serde_json::from_slice(
+                        &prior(&manifest)?.context("Missing restore record")?,
+                    )?)
+                } else {
+                    None
+                };
+                for file in fs::read_dir(&folder)? {
+                    let file = file?;
+                    let filename = file.file_name().to_string_lossy().into_owned();
+                    let name = filename.strip_suffix(".backUp").unwrap_or(&filename);
+                    if !valid(name) || !file.file_type()?.is_file() {
+                        continue;
+                    }
+                    let path = file.path();
+                    let digest = hash(&fs::read(&path)?);
+                    if let Some(record) = &record {
+                        let key = if filename == name {
+                            "prior_primary_sha256"
+                        } else {
+                            "prior_backup_sha256"
+                        };
+                        if record["name"] != name || record[key] != digest {
+                            warnings.push(format!(
+                                "Recovery copy failed verification: {}",
+                                path.display()
+                            ));
+                            continue;
+                        }
+                    }
+                    copies.push(CopyInfo {
+                        path,
+                        name: name.into(),
+                        digest,
+                        when: stamp(file.metadata()?.modified()?),
+                        verified: record.is_some(),
+                    });
                 }
-                copies.push(CopyInfo {
-                    path,
-                    name: name.into(),
-                    digest,
-                    when: stamp(file.metadata()?.modified()?),
-                    verified: record.is_some(),
-                });
+                Ok(())
+            })();
+            if let Err(e) = result {
+                warnings.push(format!("Skipped a recovery folder: {e:#}"));
             }
         }
         copies.sort_by(|a, b| b.when.cmp(&a.when).then(a.path.cmp(&b.path)));
@@ -247,7 +255,8 @@ mod tests {
             || Ok(()),
         )?;
         let store = Store::open(root.clone(), root.clone())?;
-        let copy = store.copies()?.pop().unwrap();
+        let mut warnings = vec![];
+        let copy = store.copies(&mut warnings)?.pop().unwrap();
         assert!(copy.verified);
         let preview = || {
             store.preview_with(Source::Copy(copy.clone()), |_| {
@@ -267,7 +276,8 @@ mod tests {
         let plan = preview()?;
         fs::write(copy.path(), b"changed")?;
         assert!(store.confirm_with(&plan, || Ok(())).is_err());
-        assert!(store.copies().is_err());
+        assert_eq!(store.copies(&mut warnings)?.len(), 2);
+        assert_eq!(warnings.len(), 1);
         Ok(())
     }
 }

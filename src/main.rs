@@ -28,6 +28,7 @@ use std::{
 };
 #[derive(Clone)]
 enum Job {
+    Health,
     Record(String, PathBuf),
     Collect(Vec<String>, String),
     Bookmark(String, bool),
@@ -41,12 +42,28 @@ enum Job {
 }
 #[derive(Default)]
 struct Reply {
+    health: Option<restore::Health>,
     plan: Option<campfire_core::recovery::Plan>,
     record: Option<(String, record::Record)>,
 }
 impl Job {
     fn apply(self, s: &mut Store, reply: &mut Reply) -> anyhow::Result<String> {
         Ok(match self {
+            Self::Health => {
+                let mut warnings = s.warnings.clone();
+                let copies = s.copies(&mut warnings).unwrap_or_else(|e| {
+                    warnings.push(format!("Cannot list recovery files: {e:#}"));
+                    vec![]
+                });
+                reply.health = Some(restore::Health {
+                    last_scan: None,
+                    last_success: None,
+                    game: s.game.clone(),
+                    warnings,
+                    copies,
+                });
+                String::new()
+            }
             Self::Record(id, path) => {
                 let p = s
                     .book
@@ -129,6 +146,7 @@ fn checkpoint_count(n: usize) -> String {
 }
 
 struct State {
+    health: Option<restore::Health>,
     plan: Option<campfire_core::recovery::Plan>,
     journey: Option<journey::Page>,
     deck: deck::Preference,
@@ -155,7 +173,7 @@ struct State {
     pending: Option<Confirmation>,
     toast: Option<toast::Toast>,
     monitor: Option<String>,
-    archive_warning: Option<String>,
+    archive_warning: bool,
     missing_game: bool,
     art_generation: u64,
     busy: bool,
@@ -163,6 +181,7 @@ struct State {
 impl Default for State {
     fn default() -> Self {
         Self {
+            health: None,
             plan: None,
             journey: None,
             deck: Default::default(),
@@ -189,7 +208,7 @@ impl Default for State {
             pending: None,
             toast: None,
             monitor: None,
-            archive_warning: None,
+            archive_warning: false,
             missing_game: false,
             art_generation: 0,
             busy: false,
@@ -211,6 +230,7 @@ impl State {
         }
     }
     fn select(&mut self, id: &str) {
+        self.health = None;
         self.plan = None;
         self.journey = None;
         self.hover = None;
@@ -665,7 +685,7 @@ impl Style {
                     })
                     .child(list),
             );
-        if s.baseline.is_some() || s.journey.is_some() || s.plan.is_some() {
+        if s.baseline.is_some() || s.journey.is_some() || s.plan.is_some() || s.health.is_some() {
             return left;
         }
         let ids: Vec<_> = visible
@@ -985,8 +1005,19 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     if s.busy {
         top = top.child(t.sub("Working…"));
     }
-    for message in [&s.archive_warning, &s.monitor].into_iter().flatten() {
+    if s.tx.is_some() && s.plan.is_none() && s.health.is_none() && s.pending.is_none() {
+        top = top.child(
+            t.button("health", "Capture & recovery", Button::Secondary, |s| {
+                s.send(Job::Health)
+            }),
+        );
+    }
+    if let Some(message) = &s.monitor
+        && s.tx.is_none()
+    {
         top = top.child(line(message, 13., 500., t.gold).shrink().wrap_anywhere());
+    } else if s.archive_warning || s.monitor.is_some() {
+        top = top.child(line("Review capture warnings", 13., 500., t.gold));
     }
     let mut footer = row()
         .w_full()
@@ -1023,6 +1054,11 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 },
             ));
         restore::preview(&t, plan)
+    } else if let Some(health) = &s.health {
+        footer = footer.child(t.button("close-health", "Done", Button::Secondary, |s| {
+            s.health = None
+        }));
+        restore::browser(s, &t, health)
     } else if let Some(page) = &s.journey {
         footer = footer.child(t.button(
             "close-run",
@@ -1334,23 +1370,16 @@ fn main() {
             };
             let mut generation = 1;
             let book = store.book.clone();
-            let warning = store
-                .warnings
-                .first()
-                .map(|first| match store.warnings.len() {
-                    1 => first.clone(),
-                    n => format!(
-                        "{first} (+{} other warnings; run CLI list for details)",
-                        n - 1
-                    ),
-                });
+            let warning = !store.warnings.is_empty();
             h.update(move |s, _| {
                 s.book = book;
                 s.archive_warning = warning;
                 s.tx = Some(tx);
             });
             refresh_game(&h, store.game.as_deref(), generation);
-            let mut last = None;
+            let mut last: Option<String> = None;
+            let mut last_scan = None;
+            let mut last_success = None;
             loop {
                 match rx.recv_timeout(Duration::from_millis(600)) {
                     Ok(job) => {
@@ -1363,10 +1392,19 @@ fn main() {
                         };
                         let mut reply = Reply::default();
                         let result = job.apply(&mut store, &mut reply);
+                        if let Some(health) = &mut reply.health {
+                            health.last_scan = last_scan.clone();
+                            health.last_success = last_success.clone();
+                            if let Some(warning) = &last {
+                                health.warnings.push(warning.clone())
+                            }
+                        }
                         if locating && result.is_ok() {
                             generation += 1;
                             refresh_game(&h, store.game.as_deref(), generation);
                             last = None;
+                            last_scan = None;
+                            last_success = None;
                         }
                         let book = store.book.clone();
                         h.update(move |s, tx| {
@@ -1404,6 +1442,9 @@ fn main() {
                             if let Some(plan) = reply.plan {
                                 s.plan = Some(plan);
                             }
+                            if let Some(health) = reply.health {
+                                s.health = Some(health);
+                            }
                             s.busy = false;
                         });
                     }
@@ -1413,6 +1454,8 @@ fn main() {
                             generation += 1;
                             refresh_game(&h, store.game.as_deref(), generation);
                             last = None;
+                            last_scan = None;
+                            last_success = None;
                         }
                         if store.game.is_none() {
                             continue;
@@ -1422,6 +1465,10 @@ fn main() {
                             .scan()
                             .err()
                             .map(|e| format!("Capture warning. {e:#}"));
+                        last_scan = Some(campfire_core::recovery::now());
+                        if msg.is_none() {
+                            last_success = last_scan.clone();
+                        }
                         if last != msg || old != store.book.points.len() {
                             last = msg.clone();
                             let book = store.book.clone();
