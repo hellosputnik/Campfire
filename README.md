@@ -106,6 +106,10 @@ To transfer history and labels between machines, close Campfire and copy the ent
 
 **No new checkpoints appear.** Check [the game location](#finding-slay-the-spire), clear search and character filters, and open **History**. Enter another room with Campfire running so the game creates a fresh autosave.
 
+**Capture warning.** Campfire continues scanning other files when a save fails. The Java decoder has a ten-second timeout per attempt. Campfire waits 30 seconds before retrying the same unreadable contents, and checks changed contents on the next scan.
+
+**Skipped checkpoints or read-only archive.** Open the Campfire folder, close Campfire, and copy the archive somewhere safe before repairing it. Healthy checkpoint pairs remain browsable. To see all startup warnings, use the CLI `list` command below. Recover damaged `.json` and `.save` pairs from a trusted backup. If `labels.json` is unreadable, notes and archive status are unavailable and capture, imports, edits, and loading are paused. Restore that file from backup and restart Campfire. Deleting it would also forget which checkpoints you permanently removed.
+
 **Continue opens the wrong floor.** Check the selected profile. If Steam Cloud reports a conflict, preserve both copies before choosing which to keep. Quit the game, wait for sync to finish, then load the checkpoint again. You can find copies of the files Campfire replaced under **Open Campfire folder → Before restore**.
 
 ## Advanced Configuration

@@ -2,12 +2,12 @@ use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap, HashSet},
     env, fs,
     io::Write,
     path::{Path, PathBuf},
     process::Command,
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 fn hash(data: &[u8]) -> String {
@@ -202,6 +202,14 @@ pub struct Store {
     pub book: Book,
     _lock: fs::File,
     last_search: std::time::Instant,
+    pub warnings: Vec<String>,
+    labels_unavailable: bool,
+    retries: HashMap<PathBuf, Retry>,
+}
+struct Retry {
+    digest: String,
+    after: Instant,
+    message: String,
 }
 pub mod installation;
 pub fn archive_root() -> Result<PathBuf> {
@@ -262,63 +270,113 @@ impl Store {
             book: Book::default(),
             _lock: lock,
             last_search: std::time::Instant::now(),
+            warnings: vec![],
+            labels_unavailable: false,
+            retries: HashMap::new(),
         };
         let path = s.root.join("labels.json");
-        if path.try_exists()? {
-            s.book.tags = serde_json::from_slice(&fs::read(path)?)?
+        let labels = (|| -> Result<_> {
+            if fs::symlink_metadata(&path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+            {
+                return Ok(BTreeMap::new());
+            }
+            Ok(serde_json::from_slice(&fs::read(path)?)?)
+        })();
+        match labels {
+            Ok(tags) => s.book.tags = tags,
+            Err(e) => {
+                s.labels_unavailable = true;
+                s.warnings.push(format!(
+                    "Read-only archive. Repair labels.json and restart: {e:#}"
+                ));
+            }
         }
         s.import(&s.root.join("Checkpoints"))?;
         Ok(s)
     }
     pub fn import(&mut self, dir: &Path) -> Result<usize> {
-        let mut count = 0;
-        for f in fs::read_dir(dir)? {
-            let path = f?.path();
-            // Finish interrupted deletes only in our own checkpoint directory.
-            if dir == self.root.join("Checkpoints")
-                && matches!(
-                    path.extension().and_then(|v| v.to_str()),
-                    Some("json" | "save")
-                )
-                && let Some(id) = path.file_stem().and_then(|v| v.to_str())
-                && self.deleted(id)
-                && valid_id(id)
-            {
-                ensure!(
-                    fs::symlink_metadata(dir)?.is_dir(),
-                    "Invalid checkpoint directory"
-                );
-                fs::remove_file(&path)?;
-                continue;
-            }
-            if path.extension().is_none_or(|x| x != "json") {
-                continue;
-            }
-            let p: Point = serde_json::from_slice(&fs::read(&path)?)
-                .with_context(|| format!("Invalid index {path:?}"))?;
-            ensure!(
-                path.file_stem() == Some(p.id.as_ref()),
-                "Index filename mismatch"
-            );
-            if self.book.points.iter().any(|v| v.id == p.id) {
-                continue;
-            }
-            let data = fs::read(path.with_extension("save"))?;
-            p.verify(&data)?;
-            if dir != self.root.join("Checkpoints") {
-                self.persist(&p, &data)?;
-                // An explicit import can bring back a previously deleted checkpoint.
-                if self.deleted(&p.id) {
-                    let mut tags = self.book.tags.clone();
-                    tags.remove(&p.id);
-                    self.save_tags(tags)?;
+        let local = dir == self.root.join("Checkpoints");
+        if !local {
+            self.writable()?;
+        }
+        let before = self.book.points.len();
+        let mut known: HashSet<_> = self.book.points.iter().map(|p| p.id.clone()).collect();
+        let entries = fs::read_dir(dir)?;
+        for f in entries {
+            let result = match f {
+                Ok(entry) => {
+                    let path = entry.path();
+                    self.import_entry(&path, local, &mut known)
+                        .with_context(|| format!("Skipped {}", path.display()))
                 }
+                Err(e) => Err(e.into()),
+            };
+            if let Err(e) = result {
+                if !local {
+                    self.sort();
+                    return Err(e);
+                }
+                self.warnings.push(format!("{e:#}"));
             }
-            self.book.points.push(p);
-            count += 1;
         }
         self.sort();
-        Ok(count)
+        Ok(self.book.points.len() - before)
+    }
+    fn import_entry(
+        &mut self,
+        path: &Path,
+        local: bool,
+        known: &mut HashSet<String>,
+    ) -> Result<()> {
+        // Finish interrupted deletes only in our own checkpoint directory.
+        if local
+            && matches!(
+                path.extension().and_then(|v| v.to_str()),
+                Some("json" | "save")
+            )
+            && let Some(id) = path.file_stem().and_then(|v| v.to_str())
+            && self.deleted(id)
+            && valid_id(id)
+        {
+            ensure!(
+                fs::symlink_metadata(path.parent().context("Missing archive directory")?)?.is_dir(),
+                "Invalid checkpoint directory"
+            );
+            fs::remove_file(path)?;
+            return Ok(());
+        }
+        if path.extension().is_none_or(|x| x != "json") {
+            return Ok(());
+        }
+        let p: Point = serde_json::from_slice(&fs::read(path)?).context("Invalid index")?;
+        ensure!(
+            path.file_stem() == Some(p.id.as_ref()),
+            "Index filename mismatch"
+        );
+        if known.contains(&p.id) {
+            return Ok(());
+        }
+        let data = fs::read(path.with_extension("save"))?;
+        p.verify(&data)?;
+        if !local {
+            self.persist(&p, &data)?;
+            // An explicit import can bring back a previously deleted checkpoint.
+            if self.deleted(&p.id) {
+                let mut tags = self.book.tags.clone();
+                tags.remove(&p.id);
+                self.save_tags(tags)?;
+            }
+        }
+        known.insert(p.id.clone());
+        self.book.points.push(p);
+        Ok(())
+    }
+    fn writable(&self) -> Result<()> {
+        ensure!(
+            !self.labels_unavailable,
+            "Read-only archive. Repair labels.json and restart."
+        );
+        Ok(())
     }
     fn sort(&mut self) {
         self.book.points.sort_by(|a, b| b.date.total_cmp(&a.date))
@@ -362,6 +420,7 @@ impl Store {
         Ok(n)
     }
     fn save_tags(&mut self, tags: BTreeMap<String, Tag>) -> Result<()> {
+        self.writable()?;
         write(
             &self.root.join("labels.json"),
             &serde_json::to_vec_pretty(&tags)?,
@@ -451,80 +510,107 @@ impl Store {
                 use std::os::windows::process::CommandExt;
                 cmd.creation_flags(0x08000000);
             }
-            let out = cmd
-                .current_dir(&scratch)
+            cmd.current_dir(&scratch)
                 .arg("-J-Dfile.encoding=UTF-8")
                 .arg("-cp")
                 .arg(jar)
-                .arg("read.js")
-                .output()
-                .context("Could not start the game’s bundled Java runtime. Verify Slay the Spire’s files in Steam.")?;
-            ensure!(
-                out.status.success(),
-                "Game could not read save: {}",
-                String::from_utf8_lossy(&out.stderr)
-                    .chars()
-                    .take(200)
-                    .collect::<String>()
-            );
-            Ok(serde_json::from_slice(&out.stdout)?)
+                .arg("read.js");
+            run_decoder(&mut cmd, &scratch, Duration::from_secs(10))
         })();
         let _ = fs::remove_dir_all(scratch);
         res
     }
     pub fn scan(&mut self) -> Result<usize> {
+        self.scan_with(Store::decode)
+    }
+    fn scan_with(
+        &mut self,
+        mut decode: impl FnMut(&Self, &[u8]) -> Result<Value>,
+    ) -> Result<usize> {
+        self.writable()?;
         let mut n = 0;
-        let mut err = None;
+        let mut errors = vec![];
+        self.retries.retain(|_, retry| retry.after > Instant::now());
         let saves = self.game_dir()?.join("saves");
         // A fresh Steam install can have no saves until the first run.
         if !saves.try_exists()? && self.game_dir()?.join("desktop-1.0.jar").is_file() {
             return Ok(0);
         }
         for f in fs::read_dir(saves).context("Cannot open saves folder")? {
-            let f = f?;
-            let file = f.file_name().to_string_lossy().into_owned();
-            let name = file.strip_suffix(".backUp").unwrap_or(&file);
-            if !valid(name) || !f.file_type()?.is_file() {
-                continue;
-            }
-            let m = f.metadata()?.modified()?;
-            if m.elapsed().unwrap_or_default().as_millis() < 200 {
-                continue;
-            }
-            let b = fs::read(f.path())?;
-            let digest = hash(&b);
-            let id = format!("{name}-{digest}");
-            if self.deleted(&id) || self.book.points.iter().any(|p| p.id == id) || b.is_empty() {
-                continue;
-            }
-            let state = match self.decode(&b) {
-                Ok(s) => s,
+            let f = match f {
+                Ok(f) => f,
                 Err(e) => {
-                    err = Some(e);
+                    errors.push(e.to_string());
                     continue;
                 }
             };
-            let p = Point {
-                id,
-                name: name.into(),
-                date: m.duration_since(UNIX_EPOCH)?.as_secs_f64() - 978307200.,
-                digest,
-                state,
-            };
-            p.verify(&b)?;
-            self.persist(&p, &b)?;
-            self.book.points.push(p);
-            n += 1;
+            let file = f.file_name().to_string_lossy().into_owned();
+            let result = (|| -> Result<()> {
+                let name = file.strip_suffix(".backUp").unwrap_or(&file);
+                if !valid(name) || !f.file_type()?.is_file() {
+                    return Ok(());
+                }
+                let m = f.metadata()?.modified()?;
+                if m.elapsed().unwrap_or_default().as_millis() < 200 {
+                    return Ok(());
+                }
+                let b = fs::read(f.path())?;
+                let digest = hash(&b);
+                let id = format!("{name}-{digest}");
+                if self.deleted(&id) || self.book.points.iter().any(|p| p.id == id) || b.is_empty()
+                {
+                    return Ok(());
+                }
+                if let Some(retry) = self.retries.get(&f.path())
+                    && retry.digest == digest
+                {
+                    bail!("{}", retry.message);
+                }
+                let decoded = decode(self, &b).and_then(|state| {
+                    let p = Point {
+                        id,
+                        name: name.into(),
+                        date: m.duration_since(UNIX_EPOCH)?.as_secs_f64() - 978307200.,
+                        digest: digest.clone(),
+                        state,
+                    };
+                    p.verify(&b)?;
+                    Ok(p)
+                });
+                let p = match decoded {
+                    Ok(p) => p,
+                    Err(e) => {
+                        let message = format!("{e:#} (retrying in up to 30s)");
+                        self.retries.insert(
+                            f.path(),
+                            Retry {
+                                digest,
+                                after: Instant::now() + Duration::from_secs(30),
+                                message: message.clone(),
+                            },
+                        );
+                        bail!("{message}");
+                    }
+                };
+                self.persist(&p, &b)?;
+                self.book.points.push(p);
+                n += 1;
+                Ok(())
+            })();
+            if let Err(e) = result {
+                errors.push(format!("{file}: {e:#}"));
+            }
         }
         if n > 0 {
             self.sort()
         }
-        if let Some(e) = err {
-            return Err(e);
+        if !errors.is_empty() {
+            bail!("{}", errors.join("; "));
         }
         Ok(n)
     }
     pub fn restore(&self, id: &str) -> Result<()> {
+        self.writable()?;
         let p = self
             .book
             .points
@@ -545,6 +631,39 @@ impl Store {
             &b,
             closed,
         )
+    }
+}
+// Use files instead of pipes so a full output buffer cannot block the child.
+fn run_decoder(cmd: &mut Command, scratch: &Path, timeout: Duration) -> Result<Value> {
+    let stdout = scratch.join("decoded");
+    let stderr = scratch.join("errors");
+    let mut child = cmd.stdout(fs::File::create(&stdout)?)
+        .stderr(fs::File::create(&stderr)?)
+        .stdin(std::process::Stdio::null())
+        .spawn()
+        .context("Could not start the game’s bundled Java runtime. Verify Slay the Spire’s files in Steam.")?;
+    let start = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                ensure!(
+                    status.success(),
+                    "Game could not read save: {}",
+                    String::from_utf8_lossy(&fs::read(stderr)?)
+                        .chars()
+                        .take(200)
+                        .collect::<String>()
+                );
+                return Ok(serde_json::from_slice(&fs::read(stdout)?)?);
+            }
+            Ok(None) if start.elapsed() < timeout => std::thread::sleep(Duration::from_millis(20)),
+            result => {
+                let _ = child.kill();
+                child.wait()?;
+                result?;
+                bail!("Save decoder timed out after {timeout:?}");
+            }
+        }
     }
 }
 fn closed() -> Result<()> {
@@ -659,6 +778,89 @@ mod tests {
             state: serde_json::json!({"floor_num":42,"seed":-56,"cards":[{"id":"Footwork","upgrades":1}]}),
         }
     }
+    #[test]
+    fn mixed_archive_and_damaged_labels() -> Result<()> {
+        let t = temp();
+        let dir = t.0.join("Checkpoints");
+        let store = Store::open(t.0.clone(), None)?;
+        store.persist(&fixture(b"ok"), b"ok")?;
+        store.persist(&fixture(b"bad"), b"corrupt")?;
+        store.persist(&fixture(b"missing"), b"missing")?;
+        fs::remove_file(dir.join(format!("{}.save", fixture(b"missing").id)))?;
+        fs::write(dir.join("broken.json"), b"{")?;
+        drop(store);
+        let store = Store::open(t.0.clone(), None)?;
+        assert_eq!(store.book.points.len(), 1);
+        assert_eq!(store.warnings.len(), 3);
+        drop(store);
+        let labels = t.0.join("labels.json");
+        fs::write(&labels, b"{")?;
+        let mut store = Store::open(t.0.clone(), None)?;
+        assert_eq!(store.warnings.len(), 4);
+        assert_eq!(store.book.points.len(), 1);
+        assert!(
+            store
+                .edit(&[fixture(b"ok").id], Some("new"), None, false)
+                .is_err()
+        );
+        assert!(store.scan().is_err());
+        assert!(store.import(&t.0).is_err());
+        assert_eq!(fs::read(labels)?, b"{");
+        Ok(())
+    }
+
+    #[test]
+    fn scan_retries_by_content_and_keeps_healthy_profiles() -> Result<()> {
+        let t = temp();
+        let saves = t.0.join("saves");
+        fs::create_dir(&saves)?;
+        let save = |name: &str, bytes: &[u8], seconds| -> Result<()> {
+            let mut file = fs::File::create(saves.join(name))?;
+            file.write_all(bytes)?;
+            file.set_modified(SystemTime::now() - Duration::from_secs(seconds))?;
+            Ok(())
+        };
+        save("WATCHER.autosave", b"bad", 1)?;
+        save("IRONCLAD.autosave", b"old", 5)?;
+        save("DEFECT.autosave", b"new", 2)?;
+        let mut store = Store::open(t.0.clone(), t.0.clone())?;
+        let calls = Cell::new(0);
+        let decoder = |_: &Store, bytes: &[u8]| {
+            calls.set(calls.get() + 1);
+            ensure!(bytes != b"bad", "unreadable");
+            Ok(fixture(bytes).state)
+        };
+        for _ in 0..2 {
+            let error = store.scan_with(decoder).unwrap_err();
+            assert!(error.to_string().contains("WATCHER.autosave"));
+            assert_eq!(store.book.points.len(), 2);
+            assert_eq!(store.book.points[0].name, "DEFECT.autosave");
+            assert_eq!(calls.get(), 3);
+        }
+        store.retries.values_mut().next().unwrap().after = Instant::now();
+        assert!(store.scan_with(decoder).is_err());
+        assert_eq!(calls.get(), 4);
+        save("WATCHER.autosave", b"fixed", 1)?;
+        assert_eq!(store.scan_with(decoder)?, 1);
+        assert_eq!(calls.get(), 5);
+        Ok(())
+    }
+
+    #[test]
+    fn decoder_timeout() -> Result<()> {
+        if env::var_os("CAMPFIRE_TEST_SLOW_CHILD").is_some() {
+            std::thread::sleep(Duration::from_secs(5));
+            return Ok(());
+        }
+        let t = temp();
+        let mut cmd = Command::new(env::current_exe()?);
+        cmd.args(["--exact", "tests::decoder_timeout"])
+            .env("CAMPFIRE_TEST_SLOW_CHILD", "1");
+        let error = run_decoder(&mut cmd, &t.0, Duration::from_millis(100)).unwrap_err();
+        assert!(error.to_string().contains("timed out"));
+        Ok(())
+    }
+
     #[test]
     fn permanent_delete_is_scoped_and_survives_scanning() -> Result<()> {
         let t = temp();

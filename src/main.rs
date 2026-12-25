@@ -30,7 +30,6 @@ enum Job {
     Delete(Vec<String>),
     Recover(Vec<String>),
     Restore(String),
-    OpenFolder,
     Locate(PathBuf),
 }
 impl Job {
@@ -70,21 +69,22 @@ impl Job {
                 s.game = Some(installation::remember(&s.root, &path)?);
                 String::new()
             }
-            Self::OpenFolder => {
-                let opener = if cfg!(windows) {
-                    "explorer.exe"
-                } else if cfg!(target_os = "macos") {
-                    "/usr/bin/open"
-                } else {
-                    "xdg-open"
-                };
-                std::process::Command::new(opener)
-                    .arg(s.root.canonicalize()?)
-                    .spawn()?;
-                String::new()
-            }
         })
     }
+}
+
+fn open_folder() -> anyhow::Result<()> {
+    let opener = if cfg!(windows) {
+        "explorer.exe"
+    } else if cfg!(target_os = "macos") {
+        "/usr/bin/open"
+    } else {
+        "xdg-open"
+    };
+    std::process::Command::new(opener)
+        .arg(archive_root()?.canonicalize()?)
+        .spawn()?;
+    Ok(())
 }
 struct Confirmation {
     question: String,
@@ -124,6 +124,7 @@ struct State {
     pending: Option<Confirmation>,
     toast: Option<toast::Toast>,
     monitor: Option<String>,
+    archive_warning: Option<String>,
     missing_game: bool,
     art_generation: u64,
     busy: bool,
@@ -154,6 +155,7 @@ impl Default for State {
             pending: None,
             toast: None,
             monitor: None,
+            archive_warning: None,
             missing_game: false,
             art_generation: 0,
             busy: false,
@@ -928,7 +930,10 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         .child(icon(&FIRE, 45.))
         .child(line("Campfire", 21., 750., t.ink))
         .child(el().grow(1.));
-    if let Some(message) = &s.monitor {
+    if s.busy {
+        top = top.child(t.sub("Working…"));
+    }
+    for message in [&s.archive_warning, &s.monitor].into_iter().flatten() {
         top = top.child(line(message, 13., 500., t.gold).shrink().wrap_anywhere());
     }
     let mut footer = row()
@@ -939,9 +944,12 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         .py(13.)
         .fill(t.bar)
         .child(
-            t.button("open-folder", "Open Campfire folder", Button::Quiet, |s| {
-                s.send(Job::OpenFolder)
-            }),
+            t.button_face("open-folder", "Open Campfire folder", Button::Quiet)
+                .on_press(|s: &mut State, tx: &mut rune::Tx| {
+                    if let Err(e) = open_folder() {
+                        toast::show(s, tx, Err(e), vec![]);
+                    }
+                }),
         )
         .child(el().grow(1.));
     let panel = col().grow(1.).w(0.).h_full().center().padding(32.).gap(14.);
@@ -1238,8 +1246,19 @@ fn main() {
             };
             let mut generation = 1;
             let book = store.book.clone();
+            let warning = store
+                .warnings
+                .first()
+                .map(|first| match store.warnings.len() {
+                    1 => first.clone(),
+                    n => format!(
+                        "{first} (+{} other warnings; run CLI list for details)",
+                        n - 1
+                    ),
+                });
             h.update(move |s, _| {
                 s.book = book;
+                s.archive_warning = warning;
                 s.tx = Some(tx);
             });
             refresh_game(&h, store.game.as_deref(), generation);

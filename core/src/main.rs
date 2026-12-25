@@ -2,6 +2,9 @@ use anyhow::{Context, Result};
 use campfire_core::*;
 fn main() -> Result<()> {
     let mut s = Store::open_default()?;
+    for warning in &s.warnings {
+        eprintln!("{warning}");
+    }
     let args: Vec<_> = std::env::args().skip(1).collect();
     let arg = |i: usize| args.get(i).context("Missing argument");
     match args.first().map(String::as_str).unwrap_or("list") {
