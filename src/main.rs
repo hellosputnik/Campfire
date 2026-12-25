@@ -9,6 +9,8 @@ mod history;
 mod journey;
 mod names;
 mod notes;
+#[cfg(test)]
+mod perf;
 mod preview;
 mod record;
 mod replay;
