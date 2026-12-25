@@ -43,7 +43,7 @@ pub fn begin(s: &mut State, id: &str, tx: &mut Tx) {
 
 fn save(s: &mut State) {
     if !s.busy
-        && let Some(draft) = s.note.take()
+        && let Some(draft) = &s.note
     {
         let note = draft.text.trim();
         if s.book
@@ -51,8 +51,32 @@ fn save(s: &mut State) {
             .iter()
             .any(|p| p.id == s.selected && s.book.tag(p).label != note)
         {
+            s.note_error = None;
             s.send(Job::Note(s.selected.clone(), note.to_owned()));
+            if !s.busy {
+                s.note_error =
+                    Some("Archive unavailable. Copy this note before restarting.".into());
+            }
+        } else {
+            s.note = None;
         }
+    }
+}
+
+pub fn complete(s: &mut State, id: &str, submitted: &str, result: &anyhow::Result<String>) {
+    if s.selected != id || s.note.is_none() {
+        return;
+    }
+    match result {
+        Ok(_)
+            if s.note
+                .as_ref()
+                .is_some_and(|draft| draft.text.trim() == submitted) =>
+        {
+            s.note = None
+        }
+        Ok(_) => (),
+        Err(e) => s.note_error = Some(format!("Save failed: {e:#}")),
     }
 }
 
@@ -83,6 +107,11 @@ pub fn editor(s: &State, draft: &TextEdit, t: &Style) -> El {
                 .radius(10.)
                 .border(1., t.rule)
                 .child(line(title, 18., 650., t.ink))
+                .child(if let Some(error) = &s.note_error {
+                    line(error, 13., 500., t.gold).w_full().wrap_anywhere()
+                } else {
+                    el()
+                })
                 .child(
                     text_input(draft, type_::BODY)
                         .key("note-text")
@@ -113,7 +142,7 @@ pub fn editor(s: &State, draft: &TextEdit, t: &Style) -> El {
                         }))
                         .child(t.button(
                             "save-note",
-                            action,
+                            if s.busy { "Working…" } else { action },
                             if remove {
                                 Button::Secondary
                             } else {
@@ -187,6 +216,32 @@ mod tests {
                     assert!(rx.try_recv().is_err());
                 } else {
                     rt.key(KeyEvent::from(Key::Enter));
+                    rt.frame(0.1);
+                    assert!(rt.find("note-editor").is_some());
+                    rt.update(|s, _| {
+                        complete(
+                            s,
+                            "second",
+                            "Heart practice",
+                            &Err(anyhow::anyhow!("disk full")),
+                        );
+                        s.busy = false;
+                    });
+                    rt.frame(0.1);
+                    assert_eq!(rt.state.note.as_ref().unwrap().text, "Heart practice");
+                    assert!(
+                        rt.state
+                            .note_error
+                            .as_deref()
+                            .unwrap()
+                            .contains("disk full")
+                    );
+                    assert!(matches!(rx.try_recv(), Ok(Job::Note(..))));
+                    rt.try_click("save-note").unwrap();
+                    rt.update(|s, _| {
+                        complete(s, "second", "Heart practice", &Ok("saved".into()));
+                        s.busy = false;
+                    });
                 }
                 rt.frame(0.1);
                 assert!(rt.find("note-editor").is_none());

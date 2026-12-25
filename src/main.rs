@@ -111,6 +111,7 @@ struct State {
     tx: Option<Sender<Job>>,
     query: TextEdit,
     note: Option<TextEdit>,
+    note_error: Option<String>,
     filter: Option<Hero>,
     choosing_hero: bool,
     selected: String,
@@ -142,6 +143,7 @@ impl Default for State {
             tx: None,
             query: TextEdit::new(""),
             note: None,
+            note_error: None,
             filter: None,
             choosing_hero: true,
             selected: String::new(),
@@ -180,6 +182,7 @@ impl State {
         self.hover = None;
         self.focus_preview = None;
         self.note = None;
+        self.note_error = None;
         self.filters = Default::default();
         if !id.is_empty() || self.baseline.is_none() {
             self.selected = id.into();
@@ -971,7 +974,8 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                     .gap(10.)
                     .child(t.button("cancel", "Cancel", Button::Secondary, |s| s.pending = None))
                     .child(t.button("confirm", &action, kind, |s| {
-                        if let Some(pending) = s.pending.take()
+                        if !s.busy
+                            && let Some(pending) = s.pending.take()
                             && pending.delete == s.cleared
                         {
                             s.send(if pending.delete {
@@ -1268,6 +1272,10 @@ fn main() {
                     Ok(job) => {
                         let archived = matches!(job, Job::Archive(..));
                         let locating = matches!(job, Job::Locate(_));
+                        let submitted = match &job {
+                            Job::Note(id, text) => Some((id.clone(), text.clone())),
+                            _ => None,
+                        };
                         let result = job.apply(&mut store);
                         if locating && result.is_ok() {
                             generation += 1;
@@ -1286,7 +1294,11 @@ fn main() {
                                 Vec::new()
                             };
                             s.book = book;
-                            if !s.selected.is_empty()
+                            if let Some((id, text)) = submitted {
+                                notes::complete(s, &id, &text, &result);
+                            }
+                            if s.note.is_none()
+                                && !s.selected.is_empty()
                                 && s.history().selected.is_none_or(|p| p.id != s.selected)
                             {
                                 s.select("");
