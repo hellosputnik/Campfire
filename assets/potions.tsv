@@ -1,0 +1,42 @@
+Ambrosia	rare	eye	ee82eeff	b03060ff	00000000	Watcher	2	{0}
+Ancient Potion	uncommon	fairy	ffd700ff	00ffffff	00000000	shared	1	{0}{p}{1}
+AttackPotion	common	card	ff0000ff	ffa500ff	00000000	shared	1	{0}
+BlessingOfTheForge	common	anvil	ff0000ff	ffa500ff	00000000	shared	0	{0}
+Block Potion	common	S	87ceebff	00000000	00000000	shared	12	{0}{p}{1}
+BloodPotion	common	H	ffffffff	bfbfbfff	00000000	Ironclad	20	{0}{p}{1}
+BottledMiracle	common	bottle	ffd700ff	00000000	00000000	Watcher	2	{0}{p}{1}
+ColorlessPotion	common	card	ffffffff	bfbfbfff	00000000	shared	1	{0}
+CultistPotion	rare	moon	2853bcff	1c2c60ff	00000000	shared	1	{0}{p}{1}
+CunningPotion	uncommon	spiky	7f7f7fff	3f3f3fff	00000000	Silent	3	{0}{p}{1}
+Dexterity Potion	common	S	7fff00ff	00000000	00000000	shared	2	{0}{p}{1}
+DistilledChaos	uncommon	T	ffffffff	00000000	00000000	shared	3	{0}{p}{1}
+DuplicationPotion	uncommon	card	ffffffff	00000000	00000000	shared	1	{0}
+ElixirPotion	uncommon	T	ffffffff	bfbfbfff	00000000	Ironclad	0	{0}
+Energy Potion	common	bolt	ffd700ff	00000000	00000000	shared	2	{0}{p}{1}
+EntropicBrew	rare	M	ffffffff	00000000	00000000	shared	0	{0}
+EssenceOfDarkness	rare	moon	7f7f7fff	3f3f3fff	00000000	Defect	1	{0}{p}{1}
+EssenceOfSteel	uncommon	anvil	87ceebff	00000000	00000000	shared	4	{0}{p}{1}
+Explosive Potion	common	H	ffa500ff	00000000	00000000	shared	10	{0}{p}{1}
+FairyPotion	rare	fairy	00000000	00000000	ffffffff	shared	30	{0}{p}{1}
+FearPotion	common	H	000000ff	ff341cff	00000000	shared	3	{0}{p}{1}
+Fire Potion	common	sphere	ff0000ff	ffa500ff	00000000	shared	20	{0}{p}{1}
+FocusPotion	common	S	0d429dff	00000000	00ffffff	Defect	2	{0}{p}{1}
+Fruit Juice	rare	heart	ffa500ff	32cd32ff	00000000	shared	5	{0}{p}{1}
+GamblersBrew	uncommon	S	7f7f7fff	3f3f3fff	00000000	shared	0	{0}
+GhostInAJar	rare	ghost	ffffffff	bfbfbfff	00000000	Silent	1	{0}{p}{1}
+HeartOfIron	rare	heart	0d429dff	00000000	00ffffff	Ironclad	6	{0}{p}{1}
+LiquidBronze	uncommon	spiky	e2b821ff	18bcc0ff	00000000	shared	3	{0}{p}{1}
+LiquidMemories	uncommon	eye	0d74bbff	173095ff	00000000	shared	1	{0}
+Poison Potion	common	M	32cd32ff	00000000	228b22ff	Silent	6	{0}{p}{1}
+PotionOfCapacity	uncommon	sphere	87ceebff	00000000	00000000	Defect	2	{0}{p}{1}
+PowerPotion	common	card	87ceebff	00000000	00000000	shared	1	{0}
+Regen Potion	uncommon	heart	ffffffff	bfbfbfff	00000000	shared	5	{0}{p}{1}
+SkillPotion	common	card	7fff00ff	00000000	00000000	shared	1	{0}
+SmokeBomb	rare	sphere	7f7f7fff	3f3f3fff	00000000	shared	0	{0}
+SneckoOil	rare	snecko	7fff00ff	efc851ff	00000000	shared	5	{0}{p}{1}
+SpeedPotion	common	bolt	228b22ff	7fff00ff	00000000	shared	5	{0}{p}{1}{p}{2}
+StancePotion	uncommon	sphere	ee82eeff	b03060ff	00000000	Watcher	0	{0}
+SteroidPotion	common	fairy	3f3f3fff	ff7f50ff	00000000	shared	5	{0}{p}{1}{p}{2}
+Strength Potion	common	S	3f3f3fff	00000000	ff7f50ff	shared	2	{0}{p}{1}
+Swift Potion	common	H	0d429dff	00000000	00ffffff	shared	3	{1}{p}{2}
+Weak Potion	common	H	ee82eeff	b03060ff	00000000	shared	3	{0}{p}{1}

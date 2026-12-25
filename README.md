@@ -41,6 +41,8 @@ Timeline uses a verified local `.run` file or the most informative compatible ch
 
 Card and boss relic offers list all recorded options together. The chosen item appears in **bold**. If no pick was recorded, all options appear in muted text. Boss relic offers without a floor number appear at the end. If no decisions are available, use **File → Open Run History…** to inspect a run manually.
 
+Hover over a card, relic, or potion in Timeline or focus it with the keyboard to preview its illustration and description from the installed game. Encounters remain plain text.
+
 Floor numbers follow `path_per_floor`. When map steps align, **Mystery → Treasure** or **Mystery → Event** notes a mystery room whose resolved room or recorded event is known; an unresolved mystery room remains **Mystery**. Campfire never predicts rewards, invents missing choices, mixes conflicting attempts, or attributes HP/gold deltas across gaps without evidence.
 
 Campfire reads existing and new histories in the located game’s `runs/<character>` folder, including numbered profiles such as `runs/1_THE_SILENT`. It rebuilds matches from the original files on restart. It does not copy those files. If you move a history or a match is uncertain, choose **File → Open Run History…** (`⌘O` on macOS, `Ctrl+O` on Windows) from a selected checkpoint or Timeline. Campfire opens Timeline for context and starts the picker in the matching `runs/<character>` folder when available. Manual `.run` inspection opens in a distinct panel separate from captured checkpoints and checks character, signed seed, and ascension only; verify the profile and attempt yourself. Choose **Back to Timeline**, press **Esc**, or leave Timeline to dismiss it.

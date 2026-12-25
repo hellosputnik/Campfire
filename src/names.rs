@@ -12,6 +12,9 @@ pub struct Names {
     pub relic_info: HashMap<String, Preview>,
     relic_names: HashMap<String, String>,
     relic_names_lower: HashMap<String, String>,
+    potion_info: HashMap<String, Preview>,
+    potion_names: HashMap<String, String>,
+    potion_aliases: HashMap<String, String>,
 }
 
 pub fn game_entry(jar: &Path, entry: &str) -> Option<Vec<u8>> {
@@ -45,12 +48,20 @@ impl Names {
         };
         let cards = read("localization/eng/cards.json");
         let relics = read("localization/eng/relics.json");
-        Self::with_text(cards, relics)
+        let potions = read("localization/eng/potions.json");
+        Self::with_potions(cards, relics, potions)
     }
     pub fn offline() -> Self {
         Self::with_text(serde_json::Value::Null, serde_json::Value::Null)
     }
     pub(crate) fn with_text(cards: serde_json::Value, relics: serde_json::Value) -> Self {
+        Self::with_potions(cards, relics, serde_json::Value::Null)
+    }
+    pub(crate) fn with_potions(
+        cards: serde_json::Value,
+        relics: serde_json::Value,
+        potions: serde_json::Value,
+    ) -> Self {
         let mut card_tiers = HashMap::new();
         let card_info = include_str!("../assets/cards.tsv")
             .lines()
@@ -104,6 +115,27 @@ impl Names {
                 }
             }
         }
+        let mut potion_info = HashMap::new();
+        let mut potion_names = HashMap::new();
+        let mut potion_aliases = HashMap::new();
+        for meta in crate::potion::all() {
+            let data = potions.get(meta.id);
+            let display = data
+                .and_then(|value| value["NAME"].as_str())
+                .unwrap_or(meta.id)
+                .to_owned();
+            let canonical = meta.id.to_owned();
+            if let Some(data) = data {
+                potion_info.insert(canonical.clone(), Preview::potion(&meta, data));
+            }
+            potion_names.insert(canonical.clone(), display.clone());
+            potion_aliases
+                .entry(crate::potion::normalize(&canonical))
+                .or_insert_with(|| canonical.clone());
+            potion_aliases
+                .entry(crate::potion::normalize(&display))
+                .or_insert(canonical);
+        }
         Self {
             card_names,
             card_names_lower,
@@ -113,6 +145,9 @@ impl Names {
             relic_info,
             relic_names,
             relic_names_lower,
+            potion_info,
+            potion_names,
+            potion_aliases,
         }
     }
     pub fn card_tier(&self, id: &str) -> &'static str {
@@ -207,6 +242,30 @@ impl Names {
         self.relic_names.get(id).map_or(id, String::as_str)
     }
 
+    pub fn relic_preview(&self, id: &str) -> Option<Preview> {
+        self.relic_info.get(id).cloned()
+    }
+
+    pub fn potion(&self, id: &str) -> String {
+        let canonical = self
+            .potion_aliases
+            .get(&crate::potion::normalize(id))
+            .map(String::as_str);
+        canonical
+            .and_then(|id| self.potion_names.get(id))
+            .or_else(|| self.potion_names.get(id))
+            .cloned()
+            .unwrap_or_else(|| id.to_owned())
+    }
+
+    pub fn potion_preview(&self, id: &str) -> Option<Preview> {
+        if let Some(info) = self.potion_info.get(id) {
+            return Some(info.clone());
+        }
+        let canonical = self.potion_aliases.get(&crate::potion::normalize(id))?;
+        self.potion_info.get(canonical).cloned()
+    }
+
     pub fn item(&self, id: &str) -> String {
         let (base, upgrade) = id.split_at(id.find('+').unwrap_or(id.len()));
         if let Some(name) = self.card_names.get(base) {
@@ -215,9 +274,21 @@ impl Names {
             && let Some(name) = self.relic_names.get(id)
         {
             name.clone()
+        } else if upgrade.is_empty()
+            && self
+                .potion_aliases
+                .contains_key(&crate::potion::normalize(id))
+        {
+            self.potion(id)
         } else {
             id.to_owned()
         }
+    }
+
+    pub fn item_preview(&self, id: &str) -> Option<Preview> {
+        self.preview(id, 0)
+            .or_else(|| self.relic_preview(id))
+            .or_else(|| self.potion_preview(id))
     }
 
     pub(crate) fn card_display_lower(&self, id: &str) -> Option<&str> {
@@ -365,6 +436,31 @@ mod tests {
             ]
         );
     }
+    #[test]
+    fn potion_aliases_resolve_display_names_and_previews() {
+        let names = Names::with_potions(
+            serde_json::Value::Null,
+            serde_json::Value::Null,
+            serde_json::json!({
+                "Fire Potion": {"NAME": "Fire Potion", "DESCRIPTIONS": ["Deal #b", " damage."]},
+                "SpeedPotion": {"NAME": "Speed Potion", "DESCRIPTIONS": ["Gain #b", " #yDexterity. At the end of your turn, lose #b", " #yDexterity."]},
+            }),
+        );
+        assert_eq!(names.potion("Fire Potion"), "Fire Potion");
+        assert_eq!(names.potion("FirePotion"), "Fire Potion");
+        assert_eq!(names.potion("SpeedPotion"), "Speed Potion");
+        assert_eq!(names.potion("Speed Potion"), "Speed Potion");
+        assert_eq!(names.item("Speed Potion"), "Speed Potion");
+        assert_eq!(
+            names.potion_preview("FirePotion").unwrap().body,
+            "Deal 20 damage."
+        );
+        assert_eq!(
+            names.potion_preview("Speed Potion").unwrap().body,
+            "Gain 5 Dexterity. At the end of your turn, lose 5 Dexterity."
+        );
+    }
+
     #[test]
     fn relic_counts_cover_every_copy_and_unknown_tiers() {
         let names = Names::load(Path::new("Cargo.toml"));

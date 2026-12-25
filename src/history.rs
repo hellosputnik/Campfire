@@ -2397,6 +2397,97 @@ mod tests {
         }
     }
     #[test]
+    fn timeline_hover_and_focus_preview_cards_relics_and_potions() {
+        let mut rt = sized_fixture((840., 560.), true);
+        rt.state.set_names(crate::names::Names::with_potions(
+            json!({
+                "Cleave": {"NAME": "Cleave", "DESCRIPTION": "Deal !D! damage to ALL enemies."},
+                "Pommel Strike": {"NAME": "Pommel Strike", "DESCRIPTION": "Deal !D! damage. NL Draw !M! cards."},
+                "Shrug It Off": {"NAME": "Shrug It Off", "DESCRIPTION": "Gain !B! Block. NL Draw !M! card."}
+            }),
+            json!({
+                "Anchor": {
+                    "NAME": "Anchor",
+                    "DESCRIPTIONS": ["Start each combat with #b", " #yBlock."],
+                    "FLAVOR": "Heavy."
+                }
+            }),
+            json!({
+                "Fire Potion": {
+                    "NAME": "Fire Potion",
+                    "DESCRIPTIONS": ["Deal #b", " damage."]
+                }
+            }),
+        ));
+        let point = Point {
+            id: "hover".into(),
+            name: "IRONCLAD.autosave".into(),
+            date: 1.,
+            digest: String::new(),
+            state: json!({
+                "seed": 9,
+                "ascension_level": 0,
+                "floor_num": 1,
+                "current_room": "com.megacrit.cardcrawl.rooms.MonsterRoom",
+                "current_health": 70,
+                "max_health": 80,
+                "gold": 99,
+                "cards": [],
+                "relics": ["Anchor"],
+                "metric_path_per_floor": ["M"],
+                "metric_path_taken": ["M"],
+                "metric_card_choices": [{
+                    "floor": 1,
+                    "picked": "Pommel Strike",
+                    "not_picked": ["Cleave", "Shrug It Off"]
+                }],
+                "metric_relics_obtained": [{"floor": 1, "key": "Anchor"}],
+                "metric_potions_obtained": [{"floor": 1, "key": "Fire Potion"}]
+            }),
+        };
+        rt.state.book.points = vec![point];
+        rt.frame(0.);
+        click(&mut rt, "hover");
+        click(&mut rt, "open-run");
+        assert!(rt.find("timeline-outcome-0-0-offer").is_some());
+        for (key, name, body) in [
+            ("timeline-outcome-0-0-choice-0", "Cleave", "Deal 8 damage"),
+            (
+                "timeline-outcome-0-0-choice-1",
+                "Pommel Strike",
+                "Draw 1 cards.",
+            ),
+            ("timeline-outcome-0-1-relic", "Anchor", "10 Block."),
+            ("timeline-outcome-0-2-potion", "Fire Potion", "20 damage."),
+        ] {
+            rt.update(|_, tx| tx.scroll_into_view(key));
+            rt.frame(0.1);
+            let (x, y) = rt.find(key).unwrap_or_else(|| panic!("missing {key}"));
+            rt.pointer_move(x, y);
+            rt.frame(0.1);
+            assert!(rt.find("item-preview").is_some(), "{key}");
+            let (hover_key, item) = rt.state.hover.as_ref().unwrap();
+            assert_eq!(hover_key, key);
+            assert_eq!(item.name, name);
+            assert!(item.body.contains(body), "{key}: {}", item.body);
+            assert!(rt.overflow_warnings().is_empty(), "{key}");
+            rt.pointer_move(5., 5.);
+            rt.frame(0.1);
+            assert!(rt.state.hover.is_none(), "{key}");
+            assert!(rt.find("item-preview").is_none(), "{key}");
+            rt.update(|_, tx| tx.focus(key, true));
+            rt.frame(0.1);
+            assert!(rt.find("item-preview").is_some(), "{key}");
+            let (focus_key, item) = rt.state.focus_preview.as_ref().unwrap();
+            assert_eq!(focus_key, key);
+            assert_eq!(item.name, name);
+            rt.update(|_, tx| tx.blur());
+            rt.frame(0.1);
+            assert!(rt.find("item-preview").is_none(), "{key}");
+        }
+    }
+
+    #[test]
     fn stacked_timeline_handles_matched_run_revisits_sparse_and_manual_fallback() {
         // 1. Automatically matched .run from an early anchor includes recorded-only floors after last capture.
         let mut rt = sized_fixture((840., 560.), true);

@@ -63,6 +63,9 @@ impl Art {
 }
 
 pub fn load(jar: &Path, path: &str) -> Option<Pixels> {
+    if let Some(id) = path.strip_prefix("potions/") {
+        return load_potion(jar, &crate::potion::lookup(id)?);
+    }
     let png = game_entry(jar, path)?;
     let image = rune_image::png_rgba8(&png).ok()?;
     // Relic frames are centered in 1920x1080 screens. Keep only the artwork.
@@ -81,6 +84,87 @@ pub fn load(jar: &Path, path: &str) -> Option<Pixels> {
     ))
 }
 
+fn load_potion_layer(jar: &Path, path: &str) -> Option<rune_image::RgbaImage> {
+    let png = game_entry(jar, path)?;
+    let image = rune_image::png_rgba8(&png).ok()?;
+    (image.dimensions() == (64, 64)).then_some(image)
+}
+
+fn load_potion(jar: &Path, meta: &crate::potion::Meta) -> Option<Pixels> {
+    let (container, liquid, hybrid, spots) = if meta.size.len() == 1 {
+        let size = meta.size.to_ascii_lowercase();
+        (
+            format!("images/potion/potion_{size}_glass.png"),
+            format!("images/potion/potion_{size}_liquid.png"),
+            format!("images/potion/potion_{size}_hybrid.png"),
+            format!("images/potion/potion_{size}_spots.png"),
+        )
+    } else {
+        let shape = meta.size.to_ascii_lowercase();
+        (
+            format!("images/potion/{shape}/body.png"),
+            format!("images/potion/{shape}/liquid.png"),
+            format!("images/potion/{shape}/hybrid.png"),
+            format!("images/potion/{shape}/spots.png"),
+        )
+    };
+    let mut out = vec![0u8; 64 * 64 * 4];
+    for (path, tint) in [
+        (liquid.as_str(), meta.colors[0]),
+        (hybrid.as_str(), meta.colors[1]),
+        (spots.as_str(), meta.colors[2]),
+    ] {
+        if tint & 0xff == 0 {
+            continue;
+        }
+        if let Some(layer) = load_potion_layer(jar, path) {
+            composite_layer(&mut out, layer.as_raw(), tint);
+        }
+    }
+    if let Some(layer) = load_potion_layer(jar, &container) {
+        composite_layer(&mut out, layer.as_raw(), 0xffff_ffff);
+    } else {
+        let placeholder = "images/potion/potion_placeholder.png";
+        let layer = load_potion_layer(jar, placeholder)?;
+        composite_layer(&mut out, layer.as_raw(), 0xffff_ffff);
+    }
+    Some(Pixels::from_rgba(64, 64, out))
+}
+
+fn composite_layer(dst: &mut [u8], src: &[u8], tint: u32) {
+    let tr = ((tint >> 24) & 0xff) as f32 / 255.;
+    let tg = ((tint >> 16) & 0xff) as f32 / 255.;
+    let tb = ((tint >> 8) & 0xff) as f32 / 255.;
+    let ta = (tint & 0xff) as f32 / 255.;
+    let (dest_pixels, _) = dst.as_chunks_mut::<4>();
+    let (source_pixels, _) = src.as_chunks::<4>();
+    for (d, s) in dest_pixels.iter_mut().zip(source_pixels) {
+        let sa = (s[3] as f32 / 255.) * ta;
+        if sa <= 0. {
+            continue;
+        }
+        let sr = (s[0] as f32 / 255.) * tr * sa;
+        let sg = (s[1] as f32 / 255.) * tg * sa;
+        let sb = (s[2] as f32 / 255.) * tb * sa;
+        let da = d[3] as f32 / 255.;
+        let out_a = sa + da * (1. - sa);
+        if out_a <= 0. {
+            continue;
+        }
+        let inv = da * (1. - sa);
+        d[0] = (((sr + (d[0] as f32 / 255.) * inv) / out_a) * 255.)
+            .round()
+            .clamp(0., 255.) as u8;
+        d[1] = (((sg + (d[1] as f32 / 255.) * inv) / out_a) * 255.)
+            .round()
+            .clamp(0., 255.) as u8;
+        d[2] = (((sb + (d[2] as f32 / 255.) * inv) / out_a) * 255.)
+            .round()
+            .clamp(0., 255.) as u8;
+        d[3] = (out_a * 255.).round().clamp(0., 255.) as u8;
+    }
+}
+
 #[derive(Clone)]
 pub struct Preview {
     pub name: String,
@@ -88,6 +172,7 @@ pub struct Preview {
     pub body: String,
     pub(crate) kind: Option<String>,
     relic: Option<Relic>,
+    potion: Option<Potion>,
     pub(crate) cost: String,
     pub(crate) trim: &'static str,
     pub(crate) upgraded: bool,
@@ -110,6 +195,7 @@ fn clean(text: &str) -> String {
 }
 
 static ENERGY: Icon = Icon::svg("energy", include_str!("../assets/energy.svg"));
+static POTION: Icon = Icon::svg("potion", include_str!("../assets/potion.svg"));
 
 fn energy_orb(path: &str, cost: &str) -> El {
     let color = match path.split('/').nth(2) {
@@ -158,6 +244,7 @@ impl Preview {
             path: format!("images/1024Portraits/{path}.png"),
             kind: Some(title),
             relic: None,
+            potion: None,
             cost: stats[0].into(),
             trim: match fields[4] {
                 "rare" => "rare",
@@ -193,6 +280,60 @@ impl Preview {
             body: clean(&body),
             kind: None,
             relic: Some(Relic::new(fields, data, &body)),
+            potion: None,
+            cost: String::new(),
+            trim: "common",
+            upgraded: false,
+        }
+    }
+
+    pub(crate) fn potion(meta: &crate::potion::Meta, data: &serde_json::Value) -> Self {
+        let mut raw = String::new();
+        let mut rest = meta.template;
+        while let Some(start) = rest.find('{') {
+            raw.push_str(&rest[..start]);
+            let Some(end) = rest[start..].find('}') else {
+                raw.push_str(&rest[start..]);
+                rest = "";
+                break;
+            };
+            let token = &rest[start + 1..start + end];
+            if token == "p" {
+                raw.push_str(&meta.potency.to_string());
+            } else if let Ok(index) = token.parse::<usize>()
+                && let Some(part) = data["DESCRIPTIONS"]
+                    .as_array()
+                    .and_then(|parts| parts.get(index))
+                    .and_then(serde_json::Value::as_str)
+            {
+                raw.push_str(part);
+            }
+            rest = &rest[start + end + 1..];
+        }
+        raw.push_str(rest);
+        let mut keywords: Vec<_> = raw
+            .split_whitespace()
+            .filter_map(|word| word.strip_prefix("#y"))
+            .map(|word| word.trim_end_matches(['.', ',', '!', ';', ':']).to_owned())
+            .filter(|word| !word.is_empty())
+            .collect();
+        keywords.sort();
+        keywords.dedup();
+        let mut rarity = meta.rarity.to_owned();
+        if let Some(first) = rarity.get_mut(..1) {
+            first.make_ascii_uppercase();
+        }
+        Self {
+            name: data["NAME"].as_str().unwrap_or(meta.id).into(),
+            path: format!("potions/{}", meta.id),
+            body: clean(&raw),
+            kind: None,
+            relic: None,
+            potion: Some(Potion {
+                rarity,
+                owner: meta.owner,
+                keywords,
+            }),
             cost: String::new(),
             trim: "common",
             upgraded: false,
@@ -201,6 +342,9 @@ impl Preview {
 
     fn render(&self, s: &State, t: &Style, key: &str) -> El {
         let art = s.art.get(&self.path);
+        if let Some(potion) = &self.potion {
+            return potion.render(self, s, art, key);
+        }
         if let Some(relic) = &self.relic {
             return relic.render(self, s, art, key);
         }
@@ -259,6 +403,80 @@ impl Preview {
                 ));
         }
         panel
+    }
+}
+
+#[derive(Clone)]
+struct Potion {
+    rarity: String,
+    owner: Option<Hero>,
+    keywords: Vec<String>,
+}
+
+impl Potion {
+    fn render(&self, item: &Preview, s: &State, art: Option<&Pixels>, key: &str) -> El {
+        let white = Color::srgb(0xf9f5ed);
+        let shade = Color::srgb(0x1d2f2e);
+        let accent = Color::srgb(0x9ae6f5);
+        let label = |v: &str, size: f32, ink: Color| {
+            rune::text(v.to_owned())
+                .font(font(size))
+                .color(ink)
+                .w_full()
+                .align(Align::Center)
+                .wrap()
+                .text_shadow(1., 1., 0., shade)
+        };
+        let owner = self.owner.map_or_else(
+            || "Any Character".to_owned(),
+            |hero| format!("{} Only", hero.name()),
+        );
+        let header = col()
+            .w_full()
+            .gap(2.)
+            .child(label(&item.name, 22., white))
+            .child(label(&format!("{} Potion", self.rarity), 14.5, accent).key("potion-rarity"))
+            .child(label(&owner, 13.5, accent).key("potion-owner"));
+        let frame = s.art.get("images/ui/event/imgFrame.png");
+        let mut painting = el().key("potion-art").size(196., 196.).center();
+        if let Some(img) = frame {
+            painting = painting.child(el().size(196., 196.).pixels(img).absolute(0., 0.));
+        }
+        if let Some(img) = art {
+            painting = painting.child(el().size(108., 108.).pixels(img).absolute(44., 44.));
+        } else {
+            painting = painting.child(icon(&POTION, 78.).color(white).absolute(59., 59.));
+        }
+        let mut spans = Vec::new();
+        for word in &self.keywords {
+            for (i, _) in item.body.match_indices(word) {
+                if item.body[..i].ends_with(char::is_alphanumeric)
+                    || item.body[i + word.len()..].starts_with(char::is_alphanumeric)
+                {
+                    continue;
+                }
+                spans.push(rune::Span::new(i, i + word.len()).color(Color::srgb(0xffd560)));
+            }
+        }
+        let body = rune::rich(item.body.clone(), spans)
+            .font(font(14.5))
+            .color(white)
+            .text_shadow(0., 1., 0., shade)
+            .w_full()
+            .wrap();
+        col()
+            .key("item-preview")
+            .w(246.)
+            .px(16.)
+            .py(14.)
+            .gap(8.)
+            .fill(Color::srgb(0x3f6362))
+            .border(1., Color::srgb(0x73918a))
+            .radius(12.)
+            .anchored(key, Side::Left, Align::Center, 10.)
+            .child(header)
+            .child(row().w_full().center().child(painting))
+            .child(body)
     }
 }
 
@@ -469,7 +687,9 @@ pub fn overlay(root: El, s: &State, t: &Style) -> El {
         && s.pending.is_none()
         && s.health.is_none()
         && s.plan.is_none()
-        && s.journey.is_none()
+        && s.journey
+            .as_ref()
+            .is_none_or(crate::journey::Page::preview_allowed)
         && s.note.is_none()
         && let Some((key, item)) = s.hover.as_ref().or(s.focus_preview.as_ref())
         && s.art.has_target(key)
@@ -557,6 +777,100 @@ mod tests {
         assert_eq!(details.keywords, ["Mantra"]);
         assert_eq!(details.flavor, "A small drum.");
         assert_eq!(preview.body, "Gain 1 Mantra.");
+    }
+
+    #[test]
+    fn potion_preview_joins_potency_and_highlights_keywords() {
+        let meta = crate::potion::lookup("AttackPotion").unwrap();
+        assert_eq!(meta.rarity, "common");
+        assert_eq!(meta.size, "card");
+        assert_eq!(meta.owner, None);
+        let preview = Preview::potion(
+            &meta,
+            &json!({
+                "NAME": "Attack Potion",
+                "DESCRIPTIONS": [
+                    "Choose #b1 of #b3 random #yAttack cards to add to your hand, it costs #b0 this turn.",
+                    "Choose #b1 of #b3 random #yAttack cards and add #b2 copies to their hand, they cost #b0 this turn."
+                ]
+            }),
+        );
+        assert_eq!(preview.name, "Attack Potion");
+        assert_eq!(
+            preview.body,
+            "Choose 1 of 3 random Attack cards to add to your hand, it costs 0 this turn."
+        );
+        let details = preview.potion.unwrap();
+        assert_eq!(details.rarity, "Common");
+        assert_eq!(details.owner, None);
+        assert_eq!(details.keywords, ["Attack"]);
+
+        let fire = crate::potion::lookup("Fire Potion").unwrap();
+        let preview = Preview::potion(
+            &fire,
+            &json!({"NAME": "Fire Potion", "DESCRIPTIONS": ["Deal #b", " damage."]}),
+        );
+        assert_eq!(preview.body, "Deal 20 damage.");
+        assert_eq!(preview.potion.unwrap().owner, None);
+
+        let speed = crate::potion::lookup("SpeedPotion").unwrap();
+        let preview = Preview::potion(
+            &speed,
+            &json!({
+                "NAME": "Speed Potion",
+                "DESCRIPTIONS": [
+                    "Gain #b",
+                    " #yDexterity. At the end of your turn, lose #b",
+                    " #yDexterity."
+                ]
+            }),
+        );
+        assert_eq!(
+            preview.body,
+            "Gain 5 Dexterity. At the end of your turn, lose 5 Dexterity."
+        );
+    }
+
+    #[test]
+    fn potion_metadata_has_complete_fields() {
+        let mut ids = HashSet::new();
+        for row in include_str!("../assets/potions.tsv").lines() {
+            let fields: Vec<_> = row.split('\t').collect();
+            assert_eq!(fields.len(), 9);
+            assert!(ids.insert(fields[0]));
+            assert!(matches!(fields[1], "common" | "uncommon" | "rare"));
+            assert!(!fields[2].is_empty());
+            for color in &fields[3..6] {
+                assert_eq!(color.len(), 8);
+                assert!(color.bytes().all(|b| b.is_ascii_hexdigit()));
+            }
+            assert!(matches!(
+                fields[6],
+                "shared" | "Ironclad" | "Silent" | "Defect" | "Watcher"
+            ));
+            assert!(fields[7].parse::<i64>().is_ok());
+            assert!(!fields[8].is_empty());
+        }
+        assert!(crate::potion::lookup("AttackPotion").is_some());
+        assert_eq!(
+            crate::potion::lookup("BottledMiracle").unwrap().owner,
+            Some(Hero::Watcher)
+        );
+    }
+
+    #[test]
+    #[ignore = "requires Slay the Spire installed or CAMPFIRE_GAME_PATH set"]
+    fn potion_art_composes_from_installed_game() {
+        let (_, game) = crate::paths().unwrap();
+        let jar = game.join("desktop-1.0.jar");
+        for id in ["AttackPotion", "Fire Potion", "Block Potion", "Ambrosia"] {
+            let image = load(&jar, &format!("potions/{id}")).unwrap_or_else(|| panic!("{id}"));
+            assert!(image.size().0 > 0 && image.size().1 > 0);
+        }
+        let names = crate::names::Names::load(&game);
+        for id in ["AttackPotion", "Fire Potion", "SpeedPotion", "ElixirPotion"] {
+            assert!(names.potion_preview(id).is_some(), "{id}");
+        }
     }
 
     #[test]

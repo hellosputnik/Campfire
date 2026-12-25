@@ -12,6 +12,7 @@ mod names;
 mod notes;
 #[cfg(test)]
 mod perf;
+mod potion;
 mod preview;
 mod record;
 mod records;

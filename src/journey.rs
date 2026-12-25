@@ -1,7 +1,7 @@
 use crate::{
     Button, El, Hero, Job, Point, ScrollSpec, State, Style, TextEdit, col, el, floor,
     history::Run,
-    line,
+    line, preview,
     record::{FloorOutcome, Offer, Record},
     row, stage, text_input, type_,
 };
@@ -62,6 +62,10 @@ impl Page {
         } else {
             false
         }
+    }
+
+    pub fn preview_allowed(&self) -> bool {
+        !self.editing && !self.sharing
     }
 }
 
@@ -793,16 +797,42 @@ fn offer_view(s: &State, t: &Style, card: bool, offer: &Offer, key_prefix: &str)
             .gap(5.)
             .flex_wrap();
         let total = choices.len();
-        for (i, (_, name, picked)) in choices.into_iter().enumerate() {
+        for (i, (id, name, picked)) in choices.into_iter().enumerate() {
             let separator = if i + 1 == total { "" } else { "," };
             let color = if picked { t.ink } else { t.secondary };
             let weight = if picked { 700. } else { 450. };
-            let item = line(format!("{name}{separator}"), 13.5, weight, color).shrink();
+            let mut item = line(format!("{name}{separator}"), 13.5, weight, color).shrink();
+            let info = if card {
+                s.names.preview(id, 0)
+            } else {
+                s.names.relic_preview(id)
+            };
+            if let Some(info) = info {
+                let label = if picked {
+                    format!("{name} (picked)")
+                } else {
+                    name.clone()
+                };
+                item = preview::target(
+                    s,
+                    item.hover(t.ink.alpha(0.06)).radius(4.),
+                    format!("{key_prefix}-choice-{i}"),
+                    info,
+                )
+                .label(label);
+            }
             list = list.child(item);
         }
         list
     };
     kv_row(t, if card { "Card reward" } else { "Boss relic" }, value)
+}
+
+fn hover_value(s: &State, t: &Style, value: El, key: String, info: Option<preview::Preview>) -> El {
+    match info {
+        Some(info) => preview::target(s, value.hover(t.ink.alpha(0.06)).radius(4.), key, info),
+        None => value,
+    }
 }
 
 fn outcome_rows(s: &State, t: &Style, outcomes: &[FloorOutcome], key_prefix: &str) -> Vec<El> {
@@ -833,42 +863,60 @@ fn outcome_rows(s: &State, t: &Style, outcomes: &[FloorOutcome], key_prefix: &st
             }
             FloorOutcome::Campfire { action, data } => {
                 let text = campfire_display(action, data.as_deref(), &s.names);
-                rows.push(kv_row(
-                    t,
-                    "Campfire",
-                    line(text, 13.5, 550., t.ink).w_full().wrap(),
-                ));
+                let value = line(&text, 13.5, 550., t.ink).w_full().wrap();
+                let info = data
+                    .as_deref()
+                    .filter(|_| matches!(action.as_str(), "SMITH" | "TOKE"))
+                    .and_then(|card| s.names.preview(card, 0));
+                let value = hover_value(s, t, value, format!("{key}-campfire"), info).label(text);
+                rows.push(kv_row(t, "Campfire", value));
             }
             FloorOutcome::CardReward(offer) => {
                 rows.push(offer_view(s, t, true, offer, &key));
             }
             FloorOutcome::Relic(id) => {
-                rows.push(kv_row(
+                let value = line(s.names.relic(id), 13.5, 600., t.ink).w_full().wrap();
+                let value = hover_value(
+                    s,
                     t,
-                    "Relic",
-                    line(s.names.relic(id), 13.5, 600., t.ink).w_full().wrap(),
-                ));
+                    value,
+                    format!("{key}-relic"),
+                    s.names.relic_preview(id),
+                );
+                rows.push(kv_row(t, "Relic", value));
             }
             FloorOutcome::Potion(id) => {
-                rows.push(kv_row(
+                let value = line(s.names.potion(id), 13.5, 550., t.ink).w_full().wrap();
+                let value = hover_value(
+                    s,
                     t,
-                    "Potion",
-                    line(id, 13.5, 550., t.ink).w_full().wrap(),
-                ));
+                    value,
+                    format!("{key}-potion"),
+                    s.names.potion_preview(id),
+                );
+                rows.push(kv_row(t, "Potion", value));
             }
             FloorOutcome::Purchased(id) => {
-                rows.push(kv_row(
+                let value = line(s.names.item(id), 13.5, 550., t.ink).w_full().wrap();
+                let value = hover_value(
+                    s,
                     t,
-                    "Purchased",
-                    line(s.names.item(id), 13.5, 550., t.ink).w_full().wrap(),
-                ));
+                    value,
+                    format!("{key}-purchased"),
+                    s.names.item_preview(id),
+                );
+                rows.push(kv_row(t, "Purchased", value));
             }
             FloorOutcome::Removed(id) => {
-                rows.push(kv_row(
+                let value = line(s.names.card(id), 13.5, 550., t.ink).w_full().wrap();
+                let value = hover_value(
+                    s,
                     t,
-                    "Removed",
-                    line(s.names.card(id), 13.5, 550., t.ink).w_full().wrap(),
-                ));
+                    value,
+                    format!("{key}-removed"),
+                    s.names.preview(id, 0),
+                );
+                rows.push(kv_row(t, "Removed", value));
             }
         }
     }
@@ -1282,6 +1330,7 @@ pub fn view(s: &State, t: &Style, page: &Page, width: f32) -> El {
             .scroll(ScrollSpec {
                 stick_bottom: false,
             })
+            .on_scroll_offset_state(preview::on_scroll)
             .child(body.child(manual_panel));
     }
 
@@ -1489,6 +1538,7 @@ pub fn view(s: &State, t: &Style, page: &Page, width: f32) -> El {
         .scroll(ScrollSpec {
             stick_bottom: false,
         })
+        .on_scroll_offset_state(preview::on_scroll)
         .child(body)
 }
 

@@ -8,6 +8,7 @@
 - Show all recorded card and boss relic options together and emphasize the chosen item in bold.
 - Show resolved rooms and HP and gold changes where recorded. Match histories across the run even when opening an early checkpoint, and keep manually opened histories separate.
 - Move **Open Run History…** (`⌘O` / `Ctrl+O`) and **Export…** (`⇧⌘E` / `Ctrl+Shift+E`) to the **File** menu and **Edit Collection…** to the checkpoint contextual menu, removing the Timeline toolbar buttons while transitioning to Timeline for context.
+- Preview recorded card rewards, relic and boss relic offers, purchases, removals and potions on Timeline hover or keyboard focus using the installed game’s illustrations and descriptions; keep encounters as plain text.
 - Show recorded routes, resolved mystery rooms, rewards, events, purchases and campfire actions from checkpoint metrics. Discover local `.run` files by profile and check their recorded histories before displaying a match. Keep manual inspection for uncertain attempts.
 - Mark restored checkpoints and differing card picks when matching offers are recorded before and after a single restore.
 - Preview run summaries and export text and CSV files without seeds, profiles, timestamps, notes or raw identifiers.
