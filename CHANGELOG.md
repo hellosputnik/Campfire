@@ -4,6 +4,9 @@
 
 - Bookmark a checkpoint with the ribbon beside its title. Existing practice marks count as bookmarks. Preserve earlier restore and visit metadata without manual replay management.
 - Move Timeline beside Compare, Archive and Load checkpoint. Keep comparisons in capture order, including returns to lower floors and comparisons across runs.
+- Group adjacent checkpoints by floor in **Timeline** and list each revisit separately. Show checkpoint links and badges directly beneath the recorded outcomes.
+- Show all recorded card and boss relic options together and emphasize the chosen item in bold.
+- Show resolved rooms and HP and gold changes where recorded. Match histories across the run even when opening an early checkpoint, and keep manually opened histories separate.
 - Move **Open Run History…** (`⌘O` / `Ctrl+O`) and **Export…** (`⇧⌘E` / `Ctrl+Shift+E`) to the **File** menu and **Edit Collection…** to the checkpoint contextual menu, removing the Timeline toolbar buttons while transitioning to Timeline for context.
 - Show recorded routes, resolved mystery rooms, rewards, events, purchases and campfire actions from checkpoint metrics. Discover local `.run` files by profile and check their recorded histories before displaying a match. Keep manual inspection for uncertain attempts.
 - Mark restored checkpoints and differing card picks when matching offers are recorded before and after a single restore.

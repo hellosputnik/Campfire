@@ -200,30 +200,12 @@ const PREFIXES: [&str; 16] = [
     "potions_obtained",
 ];
 
-fn number_eq(a: &serde_json::Number, b: &serde_json::Number) -> bool {
-    if a == b {
-        return true;
-    }
-    // Gson deserializes HashMap<String, Object> numbers as Double on Save & Continue,
-    // turning e.g. 1 into 1.0. Compare whole floats only within IEEE-754's exact integer range.
-    const EXACT_INT_MAX: i64 = 1i64 << 53;
-    let whole = |n: &serde_json::Number| -> Option<i64> {
-        if let Some(i) = n.as_i64() {
-            return (-EXACT_INT_MAX..=EXACT_INT_MAX).contains(&i).then_some(i);
-        }
-        let f = n.as_f64()?;
-        (f.is_finite()
-            && f.fract() == 0.0
-            && f >= -(EXACT_INT_MAX as f64)
-            && f <= (EXACT_INT_MAX as f64))
-            .then_some(f as i64)
-    };
-    matches!((whole(a), whole(b)), (Some(x), Some(y)) if x == y)
-}
-
 fn json_eq(a: &Value, b: &Value) -> bool {
     match (a, b) {
-        (Value::Number(x), Value::Number(y)) => number_eq(x, y),
+        // Save & Continue can turn a whole number into a JSON float.
+        (Value::Number(_), Value::Number(_)) => {
+            a == b || record::whole_i64(a).is_some_and(|n| record::whole_i64(b) == Some(n))
+        }
         (Value::Array(x), Value::Array(y)) => {
             x.len() == y.len() && x.iter().zip(y).all(|(u, v)| json_eq(u, v))
         }
@@ -236,10 +218,26 @@ fn json_eq(a: &Value, b: &Value) -> bool {
     }
 }
 
+pub(crate) fn has_metrics(state: &Value) -> bool {
+    state.as_object().is_some_and(|fields| {
+        fields.iter().any(|(field, value)| {
+            field
+                .strip_prefix("metric_")
+                .is_some_and(|k| PREFIXES.contains(&k))
+                && !value.is_null()
+                && value.as_array().is_none_or(|a| !a.is_empty())
+        })
+    })
+}
+
+pub(crate) fn metrics_prefix(a: &Value, b: &Value) -> bool {
+    prefix(a, b, true)
+}
+
 fn prefix(a: &Value, b: &Value, other_save: bool) -> bool {
     PREFIXES.iter().all(|key| {
         let field = format!("metric_{key}");
-        let Some(values) = a.get(&field) else {
+        let Some(values) = a.get(&field).filter(|v| !v.is_null()) else {
             return true;
         };
         let Some(values) = values.as_array() else {
@@ -269,7 +267,7 @@ fn evidence(p: &Point) -> bool {
                     if k == "metric_path_per_floor" {
                         x.is_string()
                     } else {
-                        x.is_i64()
+                        record::whole_i64(x).is_some()
                     }
                 })
         })
@@ -282,28 +280,51 @@ fn evidence(p: &Point) -> bool {
     .any(|&k| a[k].as_array().is_some_and(|v| !v.is_empty()))
 }
 
-pub fn matching(index: &Index, book: &Book, p: &Point) -> Option<Record> {
+#[cfg(test)]
+fn matching(index: &Index, book: &Book, p: &Point) -> Option<Record> {
+    matching_group(index, book, &[p])
+}
+
+pub fn matching_group(index: &Index, book: &Book, points: &[&Point]) -> Option<Record> {
+    let p = *points.last()?;
     let a = &p.state;
     let seed = a["seed"].as_i64()?;
     let v = index.get(&(p.name.clone(), seed))?.as_ref()?;
     let end = v["timestamp"].as_i64()?;
-    let saved = a["save_date"].as_i64()? / 1000;
-    let elapsed = a["metric_playtime"].as_i64()?;
     let duration = v["playtime"].as_i64()?;
-    if !evidence(p)
-        || a["ascension_level"].as_i64().is_none()
-        || a["is_daily"] != false
-        || v["is_daily"] != false
-        || a["daily_date"].as_i64().unwrap_or(0) != 0
-        || record::floor_num(&a["floor_num"])? > record::floor_num(&v["floor_reached"])?
-        || saved <= 0
-        || saved > end
-        || elapsed < 0
-        || elapsed > duration
-        || end.checked_sub(saved)?.checked_add(2)? < duration - elapsed
-        || end - saved > (duration - elapsed).saturating_add(300)
-        || !prefix(a, v, false)
-    {
+    let last_floor = record::floor_num(&v["floor_reached"])?;
+    let ascension = v["ascension_level"].as_i64()?;
+    if v["is_daily"] != false {
+        return None;
+    }
+    // One capture must provide enough evidence. Every capture, even a sparse
+    // one, must fit the completed run's floor, settings and remaining time.
+    let compatible = |q: &Point| -> Option<i64> {
+        let state = &q.state;
+        let saved = state["save_date"].as_i64()? / 1000;
+        let elapsed = state["metric_playtime"].as_i64()?;
+        if state["is_daily"] != false
+            || state["daily_date"].as_i64().unwrap_or(0) != 0
+            || state["ascension_level"].as_i64()? != ascension
+            || record::floor_num(&state["floor_num"])? > last_floor
+            || !(1..=end).contains(&saved)
+            || !(0..=duration).contains(&elapsed)
+            || end - saved < (duration - elapsed).saturating_sub(2)
+            || !prefix(state, v, false)
+        {
+            return None;
+        }
+        Some((end - saved) - (duration - elapsed))
+    };
+    let mut witness = false;
+    for q in points {
+        if !q.same_settings(p) {
+            return None;
+        }
+        let idle = compatible(q)?;
+        witness |= idle <= 300 && evidence(q);
+    }
+    if !witness {
         return None;
     }
     // A restore, conflicting observations, or a later retry under this seed
@@ -317,16 +338,13 @@ pub fn matching(index: &Index, book: &Book, p: &Point) -> Option<Record> {
         let playtime = q.state["metric_playtime"].as_i64()?;
         if !book.attempts(q).is_empty()
             || newer.is_some_and(|n| playtime > n)
-            || playtime > duration
-            || !q.same_settings(p)
-            || q.state["save_date"].as_i64()? / 1000 > end
-            || !prefix(&q.state, v, false)
+            || compatible(q).is_none()
         {
             return None;
         }
         newer = Some(playtime);
     }
-    let source = "Local .run · Matched profile, time and recorded history. Check the attempt before relying on the result.";
+    let source = "Matched profile, time, and recorded history. Verify the attempt before relying on the result.";
     Record::completed(v, p, source.into()).ok()
 }
 
@@ -406,19 +424,10 @@ fn fresh(p: &Point) -> bool {
 
 impl State {
     pub fn refresh_record(&mut self) {
-        if let Some(page) = &mut self.journey {
-            page.alternate = self
-                .book
-                .points
-                .iter()
-                .find(|p| p.id == page.id)
-                .and_then(|p| alternate(&self.book, p));
-            page.finished = self
-                .book
-                .points
-                .iter()
-                .find(|p| p.id == page.id)
-                .and_then(|p| matching(&self.records, &self.book, p));
+        if let Some(page) = self.journey.take() {
+            let mut page = page;
+            page.refresh(self);
+            self.journey = Some(page);
         }
     }
 }
@@ -512,6 +521,46 @@ mod tests {
         assert!(matching(&index, &book, &p).is_none());
     }
     #[test]
+    fn matching_rejects_conflicting_captures_even_when_an_earlier_one_matches() {
+        let (p, v) = fixture();
+        let key = (p.name.clone(), record::seed(&v).unwrap());
+        let index = HashMap::from([(key, Some(Arc::new(v)))]);
+        for (field, value) in [
+            ("floor_num", json!(6)),
+            ("is_daily", json!(true)),
+            ("save_date", json!(978307390000i64)),
+        ] {
+            let mut later = p.clone();
+            later.id = "later".into();
+            later.date += 10.;
+            later.state["save_date"] = json!(978307310000i64);
+            later.state["metric_playtime"] = json!(110);
+            later.state[field] = value;
+            let mut book = Book::default();
+            book.points = vec![later.clone(), p.clone()];
+            assert!(
+                matching_group(&index, &book, &[&p, &later]).is_none(),
+                "{field}"
+            );
+        }
+    }
+
+    #[test]
+    fn matching_uses_the_same_optional_arrays_and_whole_stats_as_the_parser() {
+        let (mut p, v) = fixture();
+        let key = (p.name.clone(), record::seed(&v).unwrap());
+        let index = HashMap::from([(key, Some(Arc::new(v)))]);
+        p.state["metric_potions_obtained"] = Value::Null;
+        p.state["metric_current_hp_per_floor"] = json!([70.0, 67.0]);
+        let mut book = Book::default();
+        book.points.push(p.clone());
+        assert!(matching(&index, &book, &p).is_some());
+        assert!(metrics_prefix(&p.state, &p.state));
+        p.state["metric_potions_obtained"] = json!("invalid");
+        assert!(matching(&index, &book, &p).is_none());
+    }
+
+    #[test]
     fn alternate_pick_requires_a_known_restore_and_identical_offer() {
         let root = std::env::temp_dir().join(format!("campfire-alternate-{}", std::process::id()));
         fs::create_dir_all(&root).unwrap();
@@ -597,5 +646,36 @@ mod tests {
         assert_eq!(alternate(&store.book, &after), Some(3));
         drop(store);
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn matching_group_matches_even_when_anchored_on_early_checkpoint() {
+        let (mid, v) = fixture();
+        let mut early = mid.clone();
+        early.id = "early".into();
+        early.date = 50.;
+        early.state["floor_num"] = json!(1);
+        early.state["save_date"] = json!(978307250000i64);
+        early.state["metric_playtime"] = json!(50);
+        early.state["metric_path_per_floor"] = json!([]);
+        early.state["metric_current_hp_per_floor"] = json!([]);
+        early.state["metric_gold_per_floor"] = json!([]);
+        early.state["metric_card_choices"] = json!([]);
+
+        let key = (mid.name.clone(), record::seed(&v).unwrap());
+        let index = HashMap::from([(key, Some(Arc::new(v)))]);
+        let mut book = Book::default();
+        book.points = vec![mid.clone(), early.clone()];
+
+        // Single-point matching on the early floor lacks evidence, while group matching succeeds safely.
+        assert!(matching(&index, &book, &early).is_none());
+        let matched = matching_group(&index, &book, &[&early, &mid])
+            .expect("group with later compatible evidence should match");
+        assert_eq!(matched.floor_reached, Some(5));
+
+        // Conflicting early metric still suppresses group matching.
+        book.points[1].state["metric_gold_per_floor"] = json!([999]);
+        let bad_early = book.points[1].clone();
+        assert!(matching_group(&index, &book, &[&bad_early, &mid]).is_none());
     }
 }

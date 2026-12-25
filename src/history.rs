@@ -1692,10 +1692,13 @@ mod tests {
             json!([{"floor":2,"picked":"SKIP","not_picked":["Inflame"]}]);
         rt.frame(0.);
         click(&mut rt, "open-run");
-        rt.update(|_, tx| tx.scroll_into_view("metrics"));
-        rt.frame(0.2);
-        click(&mut rt, "metrics");
-        assert!(format!("{:?}", rt.accessibility_tree()).contains("Offered, not picked: Inflame"));
+        // Recorded outcomes and alternatives show immediately.
+        assert!(rt.find("metrics").is_none());
+        let before = format!("{:?}", rt.accessibility_tree());
+        assert!(before.contains("Card reward"));
+        assert!(!before.contains("Skipped"));
+        assert!(before.contains("Inflame"));
+        assert!(!before.contains("(picked)"));
         assert!(rt.overflow_warnings().is_empty());
     }
     #[test]
@@ -1803,8 +1806,8 @@ mod tests {
             click(&mut rt, "close-run");
         }
 
-        // Gson-roundtripped float floors and skipped boss relics keep Show recorded decisions visible,
-        // and sub-panels (Edit Collection, Export, manual .run) cleanly hide/restore it.
+        // Gson-roundtripped float floors and skipped boss relics show immediately without a metrics toggle,
+        // and sub-panels (Edit Collection, Export, manual .run) cleanly toggle and return to Timeline.
         let mut rt = sized_fixture((840., 560.), true);
         let (tx, _rx) = std::sync::mpsc::channel();
         rt.state.tx = Some(tx);
@@ -1814,16 +1817,24 @@ mod tests {
             json!([{"not_picked": ["Black Star", "Snecko Eye"]}]);
         rt.frame(0.);
         click(&mut rt, "open-run");
-        rt.update(|_, tx| tx.scroll_into_view("metrics"));
-        rt.frame(0.1);
-        assert!(rt.find("metrics").is_some());
+        assert!(rt.find("metrics").is_none());
+        assert!(rt.find("timeline-origin").is_none());
+        assert!(rt.find("timeline-sections").is_some());
+        let tree = format!("{:?}", rt.accessibility_tree());
+        assert!(!tree.contains("Recorded decisions"));
+        assert!(!tree.contains("distinct floors"));
+        assert!(tree.contains("Card reward"));
+        assert!(tree.contains("Boss relic"));
+        assert!(tree.contains("Black Star, Snecko Eye"));
+        assert!(!tree.contains("(picked)"));
+        assert!(!tree.contains("Skipped"));
 
         open_context_menu(&mut rt, "new");
         rt.resolve_popup(Some("collection")).unwrap();
         rt.frame(0.1);
-        assert!(rt.find("metrics").is_none());
+        assert!(rt.find("timeline-origin").is_none());
         invoke_file_menu(&mut rt, "export-run");
-        assert!(rt.find("metrics").is_none());
+        assert!(rt.find("timeline-origin").is_none());
 
         // Cancelling Open Run History while Export is open preserves the Export sub-panel.
         invoke_file_menu(&mut rt, "open-run-history");
@@ -1831,22 +1842,25 @@ mod tests {
         rt.frame(0.1);
         assert!(rt.find("share-summary").is_some());
 
-        // Loading a manual .run record clears editing/sharing so Back to Timeline returns to Timeline.
+        // Loading a manual .run record clears editing/sharing and renders a distinct manual panel.
         let record = crate::record::Record::active(&rt.state.book.points[0]).unwrap();
         rt.update(|s, _| s.journey.as_mut().unwrap().open_record(record));
         rt.frame(0.1);
         assert!(rt.find("close-record").is_some());
+        assert!(rt.find("timeline-manual").is_some());
+        assert!(rt.find("visit-new").is_none());
         assert!(rt.find("open-record").is_none());
         assert!(rt.find("organize").is_none());
         assert!(rt.find("share-run").is_none());
         assert!(rt.find("metrics").is_none());
         click(&mut rt, "close-record");
         assert!(rt.find("close-record").is_none());
+        assert!(rt.find("timeline-manual").is_none());
         assert!(rt.find("share-summary").is_none());
         assert!(rt.find("collection-name").is_none());
-        rt.update(|_, tx| tx.scroll_into_view("metrics"));
-        rt.frame(0.1);
-        assert!(rt.find("metrics").is_some());
+        assert!(rt.find("timeline-origin").is_none());
+        assert!(rt.find("timeline-sections").is_some());
+        assert!(rt.find("visit-new").is_some());
 
         // If the worker becomes busy before a file picker closes, callback shows an error toast,
         // and the error toast does not block context-menu actions behind it.
@@ -2168,10 +2182,485 @@ mod tests {
         assert!(matches!(rx.try_recv(),Ok(Job::Collect(ids,n)) if ids==["new"] && n=="Second try"));
         rt.state.busy = false;
         click(&mut rt, "close-organizer");
+        assert!(rt.find("visit-prior").is_some());
+        rt.update(|_, tx| tx.scroll_into_view("visit-prior"));
+        rt.frame(0.1);
         click(&mut rt, "visit-prior");
         assert_eq!(rt.state.selected, "prior");
         click(&mut rt, "bookmark");
         assert!(matches!(rx.try_recv(),Ok(Job::Bookmark(id,true)) if id=="prior"));
+    }
+    #[test]
+    fn stacked_timeline_renders_grouped_outcomes_checkpoint_navigation_and_themes() {
+        for (size, dark) in [
+            ((840., 560.), true),
+            ((840., 560.), false),
+            ((970., 690.), true),
+            ((970., 690.), false),
+        ] {
+            let mut rt = App::new(AppSpec {
+                on_key: Some(key),
+                poll: Some(toast::poll),
+                ..AppSpec::new("Campfire", size, State::default, view)
+            })
+            .headless_runtime(size, Env::new(dark, 1.));
+            rt.state.set_names(crate::names::Names::with_text(
+                json!({
+                    "Strike_R": {"NAME": "Strike"},
+                    "Pommel Strike": {"NAME": "Pommel Strike"},
+                    "Cleave": {"NAME": "Cleave"},
+                    "Shrug It Off": {"NAME": "Shrug It Off"},
+                    "Anger": {"NAME": "Anger"},
+                    "Flex": {"NAME": "Flex"},
+                    "Skim": {"NAME": "Skim"}
+                }),
+                json!({
+                    "Anchor": {"NAME": "Anchor"},
+                    "Astrolabe": {"NAME": "Astrolabe"},
+                    "Tiny House": {"NAME": "Tiny House"},
+                    "Black Star": {"NAME": "Black Star"}
+                }),
+            ));
+
+            let root = std::env::temp_dir().join(format!(
+                "campfire-stacked-{}-{}-{}",
+                std::process::id(),
+                size.0 as u32,
+                dark
+            ));
+            let _ = std::fs::remove_dir_all(&root);
+            std::fs::create_dir_all(&root).unwrap();
+            let mut store = crate::Store::open(root.clone(), None).unwrap();
+
+            let f1 = Point {
+                id: "f1".into(),
+                name: "IRONCLAD.autosave".into(),
+                date: 10.,
+                digest: String::new(),
+                state: json!({
+                    "seed": 55,
+                    "ascension_level": 10,
+                    "floor_num": 1,
+                    "current_room": "com.megacrit.cardcrawl.rooms.MonsterRoom",
+                    "post_combat": false,
+                    "current_health": 80,
+                    "max_health": 80,
+                    "gold": 99,
+                    "cards": [{"id": "Strike_R"}],
+                    "relics": ["Burning Blood"],
+                    "metric_playtime": 10
+                }),
+            };
+            let f19_before = Point {
+                id: "f19-before".into(),
+                name: "IRONCLAD.autosave".into(),
+                date: 100.,
+                digest: String::new(),
+                state: json!({
+                    "seed": 55,
+                    "ascension_level": 10,
+                    "floor_num": 19,
+                    "current_room": "com.megacrit.cardcrawl.rooms.MonsterRoom",
+                    "post_combat": false,
+                    "current_health": 60,
+                    "max_health": 80,
+                    "gold": 120,
+                    "cards": [{"id": "Strike_R"}],
+                    "relics": ["Burning Blood"],
+                    "metric_playtime": 100,
+                    "metric_path_per_floor": ["M", "?", "$", "R", "M", "M", "M", "M", "M", "M", "M", "M", "M", "M", "M", "B", null, "M"],
+                    "metric_path_taken": ["M", "?", "$", "R", "M", "M", "M", "M", "M", "M", "M", "M", "M", "M", "M", "BOSS", "M", "M"]
+                }),
+            };
+            let f19_after = Point {
+                id: "f19-after".into(),
+                name: "IRONCLAD.autosave".into(),
+                date: 120.,
+                digest: String::new(),
+                state: json!({
+                    "seed": 55,
+                    "ascension_level": 10,
+                    "floor_num": 19,
+                    "current_room": "com.megacrit.cardcrawl.rooms.MonsterRoom",
+                    "post_combat": true,
+                    "current_health": 54,
+                    "max_health": 80,
+                    "gold": 138,
+                    "cards": [{"id": "Strike_R"}, {"id": "Pommel Strike"}],
+                    "relics": ["Burning Blood", "Anchor"],
+                    "metric_playtime": 120,
+                    "metric_path_per_floor": ["M", "?", "$", "R", "M", "M", "M", "M", "M", "M", "M", "M", "M", "M", "M", "B", null, "M", "M"],
+                    "metric_path_taken": ["M", "?", "$", "R", "M", "M", "M", "M", "M", "M", "M", "M", "M", "M", "M", "BOSS", "M", "M"],
+                    "metric_current_hp_per_floor": [74, 79, 79, 79, 79, 79, 79, 79, 79, 79, 79, 79, 79, 79, 79, 70, 70, 60, 54],
+                    "metric_gold_per_floor": [115, 115, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 120, 120, 120, 138],
+                    "metric_damage_taken": [{"floor": 19, "enemies": "Chosen"}],
+                    "metric_card_choices": [
+                        {"floor": 19, "picked": "Pommel Strike", "not_picked": ["Cleave", "Shrug It Off"]},
+                        {"floor": 19, "picked": "SKIP", "not_picked": ["Anger", "Flex"]}
+                    ],
+                    "metric_event_choices": [{"floor": 2, "event_name": "Big Fish", "player_choice": "Donut"}],
+                    "metric_items_purchased": ["Skim"],
+                    "metric_item_purchase_floors": [3],
+                    "metric_items_purged": ["Strike_R"],
+                    "metric_items_purged_floors": [3],
+                    "metric_relics_obtained": [{"floor": 3, "key": "Anchor"}],
+                    "metric_campfire_choices": [{"floor": 4, "key": "SMITH", "data": "Strike_R"}],
+                    "metric_potions_obtained": [{"floor": 19, "key": "Fire Potion"}],
+                    "metric_boss_relics": [
+                        {"picked": "Astrolabe", "not_picked": ["Tiny House", "Black Star"]},
+                        {"not_picked": ["Tiny House"]}
+                    ]
+                }),
+            };
+            store.book.points = vec![f19_after.clone(), f19_before.clone(), f1.clone()];
+            store
+                .edit(
+                    &["f19-before".into()],
+                    Some("Before Chosen"),
+                    Some(true),
+                    false,
+                )
+                .unwrap();
+            store
+                .organize(&["f19-after".into()], None, Some(true))
+                .unwrap();
+            rt.state.set_book(store.book.clone());
+            drop(store);
+            std::fs::remove_dir_all(&root).unwrap();
+
+            // Select the EARLY Floor 1 anchor and open Timeline.
+            rt.frame(0.);
+            click(&mut rt, "f1");
+            click(&mut rt, "open-run");
+            assert!(rt.find("metrics").is_none());
+            assert!(rt.overflow_warnings().is_empty());
+
+            let tree = format!("{:?}", rt.accessibility_tree());
+            // Spaced metadata and structured floor outcomes appear immediately without long route strings.
+            assert!(!tree.contains("1 Combat · 2"));
+            assert!(tree.contains("Floor 19"));
+            assert!(tree.contains("Mystery → Event"));
+            assert!(tree.contains("Encounter"));
+            assert!(tree.contains("Chosen"));
+            assert!(tree.contains("Card reward"));
+            assert!(tree.contains("Cleave, Pommel Strike (picked), Shrug It Off"));
+            assert!(!tree.contains("Skipped"));
+            assert!(tree.contains("Event"));
+            assert!(tree.contains("Big Fish"));
+            assert!(tree.contains("Choice"));
+            assert!(tree.contains("Donut"));
+            assert!(tree.contains("Purchased"));
+            assert!(tree.contains("Skim"));
+            assert!(tree.contains("Removed"));
+            assert!(tree.contains("Strike"));
+            assert!(tree.contains("Relic"));
+            assert!(tree.contains("Anchor"));
+            assert!(tree.contains("Campfire"));
+            assert!(tree.contains("Smith: Strike"));
+            assert!(tree.contains("Potion"));
+            assert!(tree.contains("Fire Potion"));
+            assert!(tree.contains("Boss relic"));
+            assert!(tree.contains("Astrolabe (picked), Black Star, Tiny House"));
+            assert!(tree.contains("-6 HP"));
+            assert!(tree.contains("+18 gold"));
+            assert!(rt.find("visit-f1").is_some());
+            assert!(rt.find("visit-f19-before").is_some());
+            assert!(rt.find("visit-f19-after").is_some());
+            assert!(tree.contains("Before Chosen"));
+            assert!(tree.contains("Floor 19, Before combat, Archived"));
+            assert!(tree.contains("Floor 19, After combat, Bookmarked"));
+            // Card alternatives are always visible inline.
+            assert!(!tree.contains("Not picked:"));
+            assert!(tree.contains("Anger, Flex"));
+
+            // Floor 19 is section index 17 (Floor 1..16 + Floor 18 + Floor 19; Floor 17 null skipped).
+            rt.update(move |_, tx| tx.scroll_into_view("timeline-section-17"));
+            rt.frame(0.1);
+            let [fx, fy, _, fh] = rt.presented("timeline-floor-17").unwrap().0;
+            let [tx, ty, _, _] = rt.presented("timeline-title-17").unwrap().0;
+            let [dx, _, dw, _] = rt.presented("timeline-deltas-17").unwrap().0;
+            assert!(
+                fy + fh <= ty + 1.,
+                "Floor 19 eyebrow should sit above room title"
+            );
+            assert!(
+                (fx - tx).abs() <= 1. && dx > tx && dx + dw <= size.0,
+                "HP and gold deltas should align to the right of the floor header"
+            );
+            rt.update(|_, tx| tx.scroll_into_view("visit-f19-before"));
+            rt.frame(0.1);
+            click(&mut rt, "visit-f19-before");
+            assert!(rt.state.journey.is_none());
+            assert!(rt.state.cleared);
+            assert_eq!(rt.state.selected, "f19-before");
+            assert!(rt.overflow_warnings().is_empty());
+        }
+    }
+    #[test]
+    fn stacked_timeline_handles_matched_run_revisits_sparse_and_manual_fallback() {
+        // 1. Automatically matched .run from an early anchor includes recorded-only floors after last capture.
+        let mut rt = sized_fixture((840., 560.), true);
+        let f1 = Point {
+            id: "early".into(),
+            name: "1_THE_SILENT.autosave".into(),
+            date: 90.,
+            digest: String::new(),
+            state: json!({
+                "seed": 77,
+                "ascension_level": 4,
+                "floor_num": 1,
+                "is_daily": false,
+                "save_date": 978307290000i64,
+                "metric_playtime": 90,
+                "current_room": "com.megacrit.cardcrawl.rooms.MonsterRoom",
+                "current_health": 70,
+                "max_health": 70,
+                "gold": 99,
+                "cards": [],
+                "relics": []
+            }),
+        };
+        let f3 = Point {
+            id: "mid".into(),
+            name: "1_THE_SILENT.autosave".into(),
+            date: 100.,
+            digest: String::new(),
+            state: json!({
+                "seed": 77,
+                "ascension_level": 4,
+                "floor_num": 3,
+                "is_daily": false,
+                "save_date": 978307300000i64,
+                "metric_playtime": 100,
+                "current_room": "com.megacrit.cardcrawl.rooms.RestRoom",
+                "current_health": 67,
+                "max_health": 70,
+                "gold": 124,
+                "cards": [],
+                "relics": [],
+                "metric_path_per_floor": ["M", "M"],
+                "metric_current_hp_per_floor": [70, 67],
+                "metric_gold_per_floor": [110, 124],
+                "metric_card_choices": [{"floor": 1, "picked": "SKIP", "not_picked": ["Slice"]}]
+            }),
+        };
+        let run_json = json!({
+            "seed_played": "77",
+            "character_chosen": "THE_SILENT",
+            "ascension_level": 4,
+            "timestamp": 978307400,
+            "playtime": 200,
+            "floor_reached": 5,
+            "is_daily": false,
+            "victory": true,
+            "path_per_floor": ["M", "M", "R", "$", "B"],
+            "path_taken": ["M", "M", "R", "$", "BOSS"],
+            "current_hp_per_floor": [70, 67, 70, 70, 58],
+            "gold_per_floor": [110, 124, 124, 60, 160],
+            "card_choices": [{"floor": 1, "picked": "SKIP", "not_picked": ["Slice"]}],
+            "damage_taken": [{"floor": 5, "enemies": "Slime Boss"}],
+            "items_purchased": ["Backflip"],
+            "item_purchase_floors": [4],
+            "boss_relics": [{"picked": "Runic Pyramid", "not_picked": ["Sozu"]}]
+        });
+        rt.state.book.points = vec![f3.clone(), f1.clone()];
+        rt.state.records.insert(
+            ("1_THE_SILENT.autosave".into(), 77),
+            Some(std::sync::Arc::new(run_json)),
+        );
+        rt.frame(0.);
+        click(&mut rt, "early");
+        click(&mut rt, "open-run");
+        let matched_tree = format!("{:?}", rt.accessibility_tree());
+        assert!(matched_tree.contains("Matched local .run"));
+        assert!(matched_tree.contains("Victory"));
+        assert!(matched_tree.contains("Slime Boss"));
+        assert!(matched_tree.contains("Backflip"));
+        assert!(matched_tree.contains("Runic Pyramid"));
+        assert!(matched_tree.contains("Recorded only"));
+        assert!(!matched_tree.contains("checkpoint for Floor 5"));
+        assert!(rt.find("visit-early").is_some());
+        assert!(rt.find("visit-mid").is_some());
+        assert!(rt.overflow_warnings().is_empty());
+
+        // 2. Manual fallback inspection (.run) stays distinct from captured checkpoints and supports Escape return.
+        let manual_empty = crate::record::Record::completed(
+            &json!({
+                "seed_played": "77",
+                "character_chosen": "THE_SILENT",
+                "ascension_level": 4,
+                "floor_reached": 1,
+                "victory": false
+            }),
+            &f1,
+            "empty.run".into(),
+        )
+        .unwrap();
+        rt.update(|s, _| s.journey.as_mut().unwrap().open_record(manual_empty));
+        rt.frame(0.1);
+        assert!(rt.find("manual-empty").is_some());
+        assert!(rt.find("visit-early").is_none());
+        assert!(rt.overflow_warnings().is_empty());
+
+        let manual_rich = crate::record::Record::completed(
+            &json!({
+                "seed_played": "77",
+                "character_chosen": "THE_SILENT",
+                "ascension_level": 4,
+                "floor_reached": 2,
+                "victory": false,
+                "path_per_floor": ["M", "?"],
+                "path_taken": ["M", "?"],
+                "current_hp_per_floor": [65, 55],
+                "gold_per_floor": [112, 112],
+                "card_choices": [{"floor": 1, "picked": "Neutralize", "not_picked": ["Dagger Spray"]}],
+                "event_choices": [{"floor": 2, "event_name": "Scrap Ooze", "player_choice": "Reach Inside"}]
+            }),
+            &f1,
+            "manual.run".into(),
+        )
+        .unwrap();
+        rt.update(|s, _| s.journey.as_mut().unwrap().open_record(manual_rich));
+        rt.frame(0.1);
+        assert!(rt.find("visit-early").is_none());
+        let manual_tree = format!("{:?}", rt.accessibility_tree());
+        assert!(manual_tree.contains("Manual run history"));
+        assert!(manual_tree.contains("manual.run"));
+        assert!(manual_tree.contains("Not matched to captured checkpoints"));
+        assert!(manual_tree.contains("Neutralize"));
+        assert!(manual_tree.contains("Scrap Ooze"));
+        assert!(manual_tree.contains("Dagger Spray"));
+        assert!(rt.overflow_warnings().is_empty());
+
+        press(&mut rt, Key::Escape);
+        assert!(rt.state.journey.is_some());
+        assert!(rt.find("timeline-manual").is_none());
+        assert!(rt.find("visit-early").is_some());
+
+        // 3. Sparse run shows meaningful empty state + File -> Open Run History… hint without inventing data.
+        let mut sparse = sized_fixture((840., 560.), false);
+        sparse.frame(0.);
+        click(&mut sparse, "open-run");
+        assert!(sparse.find("timeline-empty-metrics").is_some());
+        let sparse_tree = format!("{:?}", sparse.accessibility_tree());
+        assert!(sparse_tree.contains("No recorded decisions in these checkpoints"));
+        assert!(sparse_tree.contains("File → Open Run History…"));
+        assert!(sparse.find("visit-prior").is_some());
+        assert!(sparse.overflow_warnings().is_empty());
+
+        // 4. Revisit timeline renders distinct Revisit + Restored sections with checkpoints listed separately.
+        for dark in [true, false] {
+            let mut rev = sized_fixture((840., 560.), dark);
+            let root = std::env::temp_dir()
+                .join(format!("campfire-revisit-ui-{}-{dark}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&root);
+            std::fs::create_dir_all(&root).unwrap();
+            std::fs::write(
+                root.join("labels.json"),
+                r#"{"f2-a":{"attempts":[{"started":"2001-01-01 00:02:30 UTC","visits":[]}]}}"#,
+            )
+            .unwrap();
+            let mut store = crate::Store::open(root.clone(), None).unwrap();
+            let f2_a = Point {
+                id: "f2-a".into(),
+                name: "IRONCLAD.autosave".into(),
+                date: 20.,
+                digest: String::new(),
+                state: json!({
+                    "seed": 88,
+                    "floor_num": 2,
+                    "current_room": "com.megacrit.cardcrawl.rooms.EventRoom",
+                    "current_health": 75,
+                    "gold": 110,
+                    "metric_playtime": 20,
+                    "metric_path_per_floor": ["M", "?"],
+                    "metric_path_taken": ["M", "?"],
+                    "metric_event_choices": [{"floor": 2, "event_name": "Big Fish", "player_choice": "Banana"}]
+                }),
+            };
+            let f4_a = Point {
+                id: "f4-a".into(),
+                name: "IRONCLAD.autosave".into(),
+                date: 40.,
+                digest: String::new(),
+                state: json!({
+                    "seed": 88,
+                    "floor_num": 4,
+                    "current_room": "com.megacrit.cardcrawl.rooms.MonsterRoom",
+                    "current_health": 60,
+                    "gold": 130,
+                    "metric_playtime": 40
+                }),
+            };
+            let f2_b = Point {
+                id: "f2-b".into(),
+                name: "IRONCLAD.autosave".into(),
+                date: 60.,
+                digest: String::new(),
+                state: json!({
+                    "seed": 88,
+                    "floor_num": 2,
+                    "current_room": "com.megacrit.cardcrawl.rooms.EventRoom",
+                    "current_health": 75,
+                    "gold": 110,
+                    "metric_playtime": 25,
+                    "metric_path_per_floor": ["M", "?"],
+                    "metric_path_taken": ["M", "?"],
+                    "metric_event_choices": [{"floor": 2, "event_name": "Big Fish", "player_choice": "Donut"}]
+                }),
+            };
+            store.book.points = vec![f2_b.clone(), f4_a.clone(), f2_a.clone()];
+            rev.state.set_book(store.book.clone());
+            drop(store);
+            std::fs::remove_dir_all(&root).unwrap();
+
+            rev.frame(0.);
+            click(&mut rev, "open-run");
+            let rev_tree = format!("{:?}", rev.accessibility_tree());
+            assert!(rev_tree.contains("Revisit"));
+            assert!(rev_tree.contains("Returned from floor 4"));
+            assert!(rev_tree.contains("Banana"));
+            assert!(rev_tree.contains("Donut"));
+            assert!(rev_tree.contains("Scoped per attempt segment"));
+            assert!(rev_tree.contains("Restored"));
+            assert!(rev.find("visit-f2-a").is_some());
+            assert!(rev.find("visit-f2-b").is_some());
+            assert!(rev.overflow_warnings().is_empty());
+
+            // Refresh adds another checkpoint to the revisit.
+            let f2_b_after = Point {
+                id: "f2-b-after".into(),
+                name: "IRONCLAD.autosave".into(),
+                date: 65.,
+                digest: String::new(),
+                state: json!({
+                    "seed": 88,
+                    "floor_num": 2,
+                    "current_room": "com.megacrit.cardcrawl.rooms.EventRoom",
+                    "post_combat": true,
+                    "current_health": 80,
+                    "gold": 110,
+                    "metric_playtime": 28,
+                    "metric_path_per_floor": ["M", "?"],
+                    "metric_path_taken": ["M", "?"],
+                    "metric_event_choices": [{"floor": 2, "event_name": "Big Fish", "player_choice": "Donut"}]
+                }),
+            };
+            let mut refreshed_book = rev.state.book.clone();
+            refreshed_book.points = vec![f2_b_after, f2_b, f4_a, f2_a];
+            rev.update(|s, _| s.set_book(refreshed_book));
+            rev.frame(0.1);
+            assert!(rev.find("visit-f2-a").is_some());
+            assert!(rev.find("visit-f2-b").is_some());
+            assert!(rev.find("visit-f2-b-after").is_some());
+
+            rev.update(|_, tx| tx.scroll_into_view("visit-f2-b"));
+            rev.frame(0.1);
+            click(&mut rev, "visit-f2-b");
+            assert!(rev.state.journey.is_none());
+            assert_eq!(rev.state.selected, "f2-b");
+            assert!(rev.overflow_warnings().is_empty());
+        }
     }
     #[test]
     fn groups_shortcuts_and_comparison() {

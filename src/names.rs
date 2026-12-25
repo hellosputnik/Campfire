@@ -207,6 +207,19 @@ impl Names {
         self.relic_names.get(id).map_or(id, String::as_str)
     }
 
+    pub fn item(&self, id: &str) -> String {
+        let (base, upgrade) = id.split_at(id.find('+').unwrap_or(id.len()));
+        if let Some(name) = self.card_names.get(base) {
+            format!("{name}{upgrade}")
+        } else if upgrade.is_empty()
+            && let Some(name) = self.relic_names.get(id)
+        {
+            name.clone()
+        } else {
+            id.to_owned()
+        }
+    }
+
     pub(crate) fn card_display_lower(&self, id: &str) -> Option<&str> {
         self.card_names_lower.get(id).map(String::as_str)
     }
