@@ -291,6 +291,9 @@ impl Store {
                 ));
             }
         }
+        if let Err(e) = check_recovery(&s.root) {
+            s.warnings.push(format!("{e:#}"));
+        }
         s.import(&s.root.join("Checkpoints"))?;
         Ok(s)
     }
@@ -611,6 +614,7 @@ impl Store {
     }
     pub fn restore(&self, id: &str) -> Result<()> {
         self.writable()?;
+        check_recovery(&self.root)?;
         let p = self
             .book
             .points
@@ -706,6 +710,26 @@ fn prior(p: &Path) -> Result<Option<Vec<u8>>> {
         Err(e) => Err(e.into()),
     }
 }
+const PENDING: &str = "restore-pending.json";
+
+fn check_recovery(root: &Path) -> Result<()> {
+    let backups = root.join("Before restore");
+    if backups.try_exists()? {
+        for entry in fs::read_dir(backups)? {
+            let entry = entry?;
+            if entry.file_type()?.is_dir() {
+                let marker = entry.path().join(PENDING);
+                ensure!(
+                    !marker.try_exists()?,
+                    "Restore unfinished. Check recovery copies and rename {} after resolving both saves.",
+                    marker.display()
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
 fn replace(
     dir: &Path,
     undo: &Path,
@@ -723,6 +747,19 @@ fn replace(
             write(&undo.join(p.file_name().unwrap()), v)?
         }
     }
+    // Leave a durable record before either target changes. Never replay it
+    // automatically: Steam may have synced another run since interruption.
+    let marker = undo.join(PENDING);
+    write(
+        &marker,
+        &serde_json::to_vec_pretty(&serde_json::json!({
+            "directory": dir.to_string_lossy(),
+            "name": name,
+            "target_sha256": hash(b),
+            "prior_backup_sha256": old[0].as_deref().map(hash),
+            "prior_primary_sha256": old[1].as_deref().map(hash),
+        }))?,
+    )?;
     let mut written = 0;
     let result = (|| -> Result<()> {
         for (i, p) in paths.iter().enumerate() {
@@ -732,21 +769,38 @@ fn replace(
             written += 1;
             ensure!(fs::read(p)? == b, "Write verification failed");
         }
+        for path in &paths {
+            ensure!(
+                prior(path)?.as_deref() == Some(b),
+                "Save changed during final verification"
+            );
+        }
         Ok(())
     })();
     if let Err(e) = result {
-        for i in (0..written).rev() {
-            if prior(&paths[i])?.as_deref() != Some(b) {
-                bail!("Concurrent change. Recovery copies in {undo:?}")
+        let rollback = (|| -> Result<()> {
+            let mut changed = false;
+            for i in (0..written).rev() {
+                if prior(&paths[i])?.as_deref() != Some(b) {
+                    changed = true;
+                    continue;
+                }
+                if let Some(v) = &old[i] {
+                    write(&paths[i], v)?
+                } else {
+                    fs::remove_file(&paths[i])?
+                }
+                ensure!(prior(&paths[i])? == old[i], "Rollback verification failed");
             }
-            if let Some(v) = &old[i] {
-                write(&paths[i], v)?
-            } else {
-                fs::remove_file(&paths[i])?
-            }
-        }
+            ensure!(!changed, "Concurrent change");
+            fs::remove_file(&marker)?;
+            Ok(())
+        })();
+        rollback.with_context(|| format!("{e:#}. Review recovery copies in {undo:?}"))?;
         return Err(e);
     }
+    fs::remove_file(marker)
+        .with_context(|| format!("Restored; could not clear marker in {undo:?}"))?;
     Ok(())
 }
 #[cfg(test)]
@@ -858,6 +912,44 @@ mod tests {
             .env("CAMPFIRE_TEST_SLOW_CHILD", "1");
         let error = run_decoder(&mut cmd, &t.0, Duration::from_millis(100)).unwrap_err();
         assert!(error.to_string().contains("timed out"));
+        Ok(())
+    }
+
+    #[test]
+    fn final_pair_check_preserves_external_changes_and_flags_restart() -> Result<()> {
+        let t = temp();
+        let undo = t.0.join("Before restore/attempt");
+        let name = "DEFECT.autosave";
+        let backup = t.0.join(format!("{name}.backUp"));
+        fs::write(&backup, b"old backup")?;
+        fs::write(t.0.join(name), b"old primary")?;
+        let calls = Cell::new(0);
+        let result = replace(&t.0, &undo, name, b"new", || {
+            calls.set(calls.get() + 1);
+            if calls.get() == 3 {
+                assert!(undo.join(PENDING).is_file());
+                fs::write(&backup, b"external")?;
+            }
+            Ok(())
+        });
+        assert!(result.is_err());
+        assert_eq!(fs::read(&backup)?, b"external");
+        assert_eq!(fs::read(t.0.join(name))?, b"old primary");
+        assert_eq!(
+            fs::read(undo.join(format!("{name}.backUp")))?,
+            b"old backup"
+        );
+        let store = Store::open(t.0.clone(), None)?;
+        assert!(store.warnings[0].contains(PENDING));
+        assert!(
+            store
+                .restore("anything")
+                .unwrap_err()
+                .to_string()
+                .contains(PENDING)
+        );
+        fs::rename(undo.join(PENDING), undo.join("resolved.json"))?;
+        check_recovery(&t.0)?;
         Ok(())
     }
 

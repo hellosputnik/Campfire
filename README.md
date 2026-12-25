@@ -46,6 +46,8 @@ The Windows executable is unsigned. The Mac app is ad hoc signed and has not bee
 
 Campfire copies existing files into `Before restore`, verifies each write, and attempts rollback if a write fails. A notification shows the loaded floor and HP. Relaunch the game, choose the same profile, and select **Continue**.
 
+If a restore is interrupted, Campfire checks for `restore-pending.json` in the recovery folders at startup and before loading another checkpoint. It blocks further loads until you resolve the warning. It will never replay an interrupted restore automatically.
+
 If Campfire can’t verify that the game is closed, it stops the restore. Other Java applications can sometimes trigger this check.
 
 ### Archive and Delete Checkpoints
@@ -109,6 +111,8 @@ To transfer history and labels between machines, close Campfire and copy the ent
 **Capture warning.** Campfire continues scanning other files when a save fails. The Java decoder has a ten-second timeout per attempt. Campfire waits 30 seconds before retrying the same unreadable contents, and checks changed contents on the next scan.
 
 **Skipped checkpoints or read-only archive.** Open the Campfire folder, close Campfire, and copy the archive somewhere safe before repairing it. Healthy checkpoint pairs remain browsable. To see all startup warnings, use the CLI `list` command below. Recover damaged `.json` and `.save` pairs from a trusted backup. If `labels.json` is unreadable, notes and archive status are unavailable and capture, imports, edits, and loading are paused. Restore that file from backup and restart Campfire. Deleting it would also forget which checkpoints you permanently removed.
+
+**Restore unfinished.** Quit the game, wait for Steam sync, and close Campfire. Preserve separate copies of the current saves and the indicated `Before restore` folder. Inspect `restore-pending.json` for the target folder, filename, and SHA-256 hashes. A `null` prior hash means that file was absent. Verify both the autosave and `.backUp` against the intended version. The recovery folder holds the original files that existed before the attempt. If either current file has unexpected changes, preserve it before deciding which version to keep. Once both files are resolved, rename the marker to `resolved.json` and restart Campfire.
 
 **Continue opens the wrong floor.** Check the selected profile. If Steam Cloud reports a conflict, preserve both copies before choosing which to keep. Quit the game, wait for sync to finish, then load the checkpoint again. You can find copies of the files Campfire replaced under **Open Campfire folder → Before restore**.
 
