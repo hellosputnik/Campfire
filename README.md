@@ -84,6 +84,8 @@ The table compares HP, gold, cards, and relics. The Relics icon represents the c
 
 Campfire infers changes from snapshots. Replaying a floor or replacing a card with an upgraded copy can affect the result.
 
+Search the desktop history for `gained:Lantern`, `lost:Strike`, `upgraded:Bash`, `value:Genetic Algorithm`, `hp:-24`, or `gold:+50`. Each result compares against the preceding capture in the same collection, including hidden and archived captures. HP and gold use exact signed changes. Card comparisons match identical copies first and display changes in the card’s saved `misc` value, including permanent growth.
+
 ## Exploring Your Deck
 
 - **Deck views** default to illustrated rows. Hover over a row or focus it with the keyboard to see the full card. The two icons beside Deck switch between rows and a grid of full cards. Duplicate cards stack with a count. Campfire remembers the view on this computer.

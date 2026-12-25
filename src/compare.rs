@@ -44,22 +44,45 @@ impl State {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Ord, PartialOrd)]
+struct Item {
+    id: String,
+    misc: i64,
+}
+impl std::ops::Deref for Item {
+    type Target = str;
+    fn deref(&self) -> &str {
+        &self.id
+    }
+}
 #[derive(Debug, PartialEq)]
 struct Change {
-    before: Option<String>,
-    after: Option<String>,
+    before: Option<Item>,
+    after: Option<Item>,
     copies: usize,
 }
 
-fn items(p: &Point, deck: bool) -> Vec<String> {
+fn items(p: &Point, deck: bool) -> Vec<Item> {
     if deck {
         p.cards()
+            .into_iter()
+            .enumerate()
+            .map(|(i, id)| Item {
+                id,
+                misc: p.state["cards"][i]["misc"].as_i64().unwrap_or(0),
+            })
+            .collect()
     } else {
         p.state["relics"]
             .as_array()
             .into_iter()
             .flatten()
-            .filter_map(|v| v.as_str().map(str::to_owned))
+            .filter_map(|v| {
+                v.as_str().map(|id| Item {
+                    id: id.into(),
+                    misc: 0,
+                })
+            })
             .collect()
     }
 }
@@ -72,7 +95,7 @@ fn rank(id: &str) -> u32 {
 // Cancel identical copies first. Pair the remaining ranks of the same card
 // in either direction so swapping the two checkpoints reverses the diff.
 fn changes(a: &Point, b: &Point, deck: bool) -> Vec<Change> {
-    let mut groups: BTreeMap<String, [Vec<String>; 2]> = BTreeMap::new();
+    let mut groups: BTreeMap<String, [Vec<Item>; 2]> = BTreeMap::new();
     for (side, p) in [a, b].into_iter().enumerate() {
         for id in items(p, deck) {
             let base = if deck {
@@ -93,8 +116,8 @@ fn changes(a: &Point, b: &Point, deck: bool) -> Vec<Change> {
                 true
             }
         });
-        before.sort_by_key(|v| rank(v));
-        after.sort_by_key(|v| rank(v));
+        before.sort_by_key(|v| (rank(v), v.misc));
+        after.sort_by_key(|v| (rank(v), v.misc));
         let mut counts = BTreeMap::new();
         for i in 0..before.len().max(after.len()) {
             *counts
@@ -110,6 +133,41 @@ fn changes(a: &Point, b: &Point, deck: bool) -> Vec<Change> {
         }
     }
     out
+}
+
+pub fn matches_change(s: &State, a: &Point, b: &Point, kind: &str, term: &str) -> bool {
+    if matches!(kind, "hp" | "gold") {
+        let field = if kind == "hp" {
+            "current_health"
+        } else {
+            "gold"
+        };
+        return match (
+            a.state[field].as_i64(),
+            b.state[field].as_i64(),
+            term.parse::<i64>(),
+        ) {
+            (Some(x), Some(y), Ok(n)) => y.checked_sub(x) == Some(n),
+            _ => false,
+        };
+    }
+    [true, false].into_iter().any(|deck| {
+        changes(a, b, deck).into_iter().any(|c| {
+            let item = match (kind, c.before, c.after) {
+                ("gained", None, Some(y)) => y,
+                ("lost", Some(x), None) => x,
+                ("upgraded", Some(x), Some(y)) if rank(&x) < rank(&y) => y,
+                ("value", Some(x), Some(y)) if x.misc != y.misc => y,
+                _ => return false,
+            };
+            item.to_lowercase().contains(term)
+                || if deck {
+                    s.names.card(&item).to_lowercase().contains(term)
+                } else {
+                    s.names.relic(&item).to_lowercase().contains(term)
+                }
+        })
+    })
 }
 
 fn cell(node: El) -> El {
@@ -273,16 +331,17 @@ fn timeline(s: &State, t: &Style, points: &[&Point]) -> El {
         list = list.child(t.divider()).child(header);
         for deck in [true, false] {
             for (i, c) in changes(a, b, deck).iter().enumerate() {
-                let (action, p, id) = match (&c.before, &c.after) {
-                    (None, Some(id)) => ("Added", b, id),
-                    (Some(id), None) => ("Removed", a, id),
+                let (action, id) = match (&c.before, &c.after) {
+                    (None, Some(id)) => ("Added", id),
+                    (Some(id), None) => ("Removed", id),
                     (Some(x), Some(y)) => (
-                        if rank(x) < rank(y) {
+                        if x.id == y.id {
+                            "Value changed"
+                        } else if rank(x) < rank(y) {
                             "Upgraded"
                         } else {
                             "Lower rank"
                         },
-                        b,
                         y,
                     ),
                     _ => continue,
@@ -295,7 +354,6 @@ fn timeline(s: &State, t: &Style, points: &[&Point]) -> El {
                         .child(entry(
                             s,
                             t,
-                            p,
                             deck,
                             Some(id),
                             c.copies,
@@ -309,29 +367,24 @@ fn timeline(s: &State, t: &Style, points: &[&Point]) -> El {
     list
 }
 
-fn entry(
-    s: &State,
-    t: &Style,
-    p: &Point,
-    deck: bool,
-    id: Option<&str>,
-    copies: usize,
-    key: String,
-) -> El {
+fn entry(s: &State, t: &Style, deck: bool, id: Option<&Item>, copies: usize, key: String) -> El {
     let Some(id) = id else {
         return cell(line("—", 13., 400., t.secondary).align(Align::Center));
     };
     let mut node = row().gap(6.).center().py(4.).radius(4.);
     let (name, info) = if deck {
-        let misc = p
-            .cards()
-            .iter()
-            .position(|v| v == id)
-            .and_then(|i| p.state["cards"][i]["misc"].as_i64())
-            .unwrap_or(0);
-        (s.names.card(id), s.names.preview(id, misc))
+        let mut name = s.names.card(id);
+        if id.misc != 0
+            || matches!(
+                id.split('+').next(),
+                Some("RitualDagger" | "Genetic Algorithm")
+            )
+        {
+            name.push_str(&format!(" · {}", id.misc));
+        }
+        (name, s.names.preview(id, id.misc))
     } else {
-        let info = s.names.relic_info.get(id).cloned();
+        let info = s.names.relic_info.get(id.id.as_str()).cloned();
         if let Some(image) = info.as_ref().and_then(|v| s.art.get(&v.path)) {
             node = node.child(el().size(30., 30.).pixels(image));
         } else {
@@ -381,7 +434,9 @@ fn section(s: &State, t: &Style, a: &Point, b: &Point, deck: bool) -> El {
         return section.child(t.sub("No changes"));
     }
     for (i, c) in diff.iter().enumerate() {
-        let (label, ink) = if crate::history::Run::of(s, a) != crate::history::Run::of(s, b) {
+        let (label, ink) = if matches!((&c.before,&c.after),(Some(x),Some(y)) if x.id==y.id) {
+            ("Saved value", t.gold)
+        } else if crate::history::Run::of(s, a) != crate::history::Run::of(s, b) {
             match (&c.before, &c.after) {
                 (None, _) => ("Extra in To", t.secondary),
                 (_, None) => ("Extra in From", t.secondary),
@@ -404,9 +459,8 @@ fn section(s: &State, t: &Style, a: &Point, b: &Point, deck: bool) -> El {
                 .child(entry(
                     s,
                     t,
-                    a,
                     deck,
-                    c.before.as_deref(),
+                    c.before.as_ref(),
                     c.copies,
                     format!("{key}-from"),
                 ))
@@ -414,9 +468,8 @@ fn section(s: &State, t: &Style, a: &Point, b: &Point, deck: bool) -> El {
                 .child(entry(
                     s,
                     t,
-                    b,
                     deck,
-                    c.after.as_deref(),
+                    c.after.as_ref(),
                     c.copies,
                     format!("{key}-to"),
                 )),
@@ -489,6 +542,30 @@ pub fn view(s: &State, t: &Style, from: &Point, to: Option<&Point>, width: f32) 
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn saved_values_match_exact_duplicate_first() {
+        let mut a = Point {
+            id: "a".into(),
+            name: "DEFECT.autosave".into(),
+            date: 0.,
+            digest: String::new(),
+            state: json!({"cards":[{"id":"Genetic Algorithm","misc":3},{"id":"Genetic Algorithm","misc":1}]}),
+        };
+        let b = a.clone();
+        a.state["cards"][1]["misc"] = json!(5);
+        let d = changes(&b, &a, true);
+        assert_eq!(d.len(), 1);
+        assert_eq!(d[0].before.as_ref().unwrap().misc, 1);
+        assert_eq!(d[0].after.as_ref().unwrap().misc, 5);
+        assert_eq!(changes(&a, &b, true)[0].after, d[0].before);
+        assert!(matches_change(
+            &State::default(),
+            &b,
+            &a,
+            "value",
+            "genetic"
+        ));
+    }
     #[test]
     fn duplicates_and_reverse() {
         let a = Point {

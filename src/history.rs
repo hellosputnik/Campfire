@@ -35,6 +35,21 @@ pub struct History<'a> {
 impl State {
     pub fn history(&self) -> History<'_> {
         let q = self.query.text.trim().to_lowercase();
+        let change = q.split_once(':').filter(|(kind, _)| {
+            matches!(
+                *kind,
+                "gained" | "lost" | "value" | "upgraded" | "hp" | "gold"
+            )
+        });
+        let mut prior = HashMap::new();
+        if change.is_some() {
+            let mut previous = HashMap::new();
+            for p in self.book.points.iter().rev() {
+                if let Some(a) = previous.insert(Run::of(self, p), p) {
+                    prior.insert(&p.id, a);
+                }
+            }
+        }
         let mut groups: Vec<Group> = Vec::new();
         let mut index = HashMap::new();
         let mut count = 0;
@@ -53,11 +68,18 @@ impl State {
                 .filter
                 .is_some_and(|h| Hero::parse(&p.name).map(|v| v.0) != Some(h))
                 || self.book.tag(p).cleared != self.cleared
-                || !(q.is_empty()
-                    || (q == "is:bookmark" && self.book.tag(p).bookmarked)
-                    || run.4.to_lowercase().contains(&q)
-                    || self.book.matches(p, &q, self.cleared)
-                    || self.names.matches(p, &q))
+                || !match change {
+                    Some((kind, term)) => prior.get(&p.id).is_some_and(|a| {
+                        crate::compare::matches_change(self, a, p, kind, term.trim())
+                    }),
+                    None if q == "is:bookmark" => self.book.tag(p).bookmarked,
+                    None => {
+                        q.is_empty()
+                            || run.4.to_lowercase().contains(&q)
+                            || self.book.matches(p, &q, self.cleared)
+                            || self.names.matches(p, &q)
+                    }
+                }
             {
                 continue;
             }
@@ -447,6 +469,20 @@ mod tests {
         }
     }
 
+    #[test]
+    fn search_uses_previous_in_same_group() {
+        let mut rt = fixture();
+        rt.state.book.points[0].state["relics"] = json!(["Anchor", "Lantern"]);
+        rt.state.book.points[0].state["current_health"] = json!(36);
+        for q in ["gained:Lantern", "lost:ginger", "hp:-24"] {
+            rt.state.query = rune::TextEdit::new(q);
+            let history = rt.state.history();
+            assert_eq!(history.count, 1);
+            assert_eq!(history.selected.unwrap().id, "new");
+        }
+        rt.state.query = rune::TextEdit::new("gained:Anchor");
+        assert_eq!(rt.state.history().count, 0);
+    }
     #[test]
     fn record_picker_targets_open_timeline() {
         let mut rt = fixture();
