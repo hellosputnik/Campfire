@@ -189,7 +189,9 @@ mod tests {
             rt.state.busy = false;
             rt.try_click("restore").unwrap();
             rt.frame(0.1);
-            assert!(matches!(rx.try_recv(),Ok(Job::Restore(id)) if id=="first"));
+            assert!(
+                matches!(rx.try_recv(),Ok(Job::Preview(campfire_core::recovery::Source::Checkpoint(id))) if id=="first")
+            );
             assert!(rt.find("confirm").is_none());
             rt.state.busy = false;
             rt.try_click("clear-visible").unwrap();

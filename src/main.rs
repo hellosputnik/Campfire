@@ -11,6 +11,7 @@ mod names;
 mod notes;
 mod preview;
 mod record;
+mod restore;
 mod toast;
 #[cfg(test)]
 use campfire_core::paths;
@@ -34,11 +35,13 @@ enum Job {
     Archive(Vec<String>, bool),
     Delete(Vec<String>),
     Recover(Vec<String>),
-    Restore(String),
+    Preview(campfire_core::recovery::Source),
+    Restore(Box<campfire_core::recovery::Plan>),
     Locate(PathBuf),
 }
 #[derive(Default)]
 struct Reply {
+    plan: Option<campfire_core::recovery::Plan>,
     record: Option<(String, record::Record)>,
 }
 impl Job {
@@ -82,15 +85,13 @@ impl Job {
                 s.edit(&ids, None, Some(false), false)?;
                 "Returned to History".into()
             }
-            Self::Restore(id) => {
-                s.restore(&id)?;
-                let point = s
-                    .book
-                    .points
-                    .iter()
-                    .find(|p| p.id == id)
-                    .ok_or_else(|| anyhow::anyhow!("Unknown checkpoint"))?;
-                toast::loaded(point)
+            Self::Preview(source) => {
+                reply.plan = Some(s.preview(source)?);
+                String::new()
+            }
+            Self::Restore(plan) => {
+                s.confirm(&plan)?;
+                toast::loaded(plan.point())
             }
             Self::Locate(path) => {
                 s.game = Some(installation::remember(&s.root, &path)?);
@@ -128,6 +129,7 @@ fn checkpoint_count(n: usize) -> String {
 }
 
 struct State {
+    plan: Option<campfire_core::recovery::Plan>,
     journey: Option<journey::Page>,
     deck: deck::Preference,
     book: Book,
@@ -161,6 +163,7 @@ struct State {
 impl Default for State {
     fn default() -> Self {
         Self {
+            plan: None,
             journey: None,
             deck: Default::default(),
             book: Book::default(),
@@ -208,6 +211,7 @@ impl State {
         }
     }
     fn select(&mut self, id: &str) {
+        self.plan = None;
         self.journey = None;
         self.hover = None;
         self.focus_preview = None;
@@ -662,7 +666,7 @@ impl Style {
                     })
                     .child(list),
             );
-        if s.baseline.is_some() || s.journey.is_some() {
+        if s.baseline.is_some() || s.journey.is_some() || s.plan.is_some() {
             return left;
         }
         let ids: Vec<_> = visible
@@ -1002,7 +1006,25 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         )
         .child(el().grow(1.));
     let panel = col().grow(1.).w(0.).h_full().center().padding(32.).gap(14.);
-    let detail = if let Some(page) = &s.journey {
+    let detail = if let Some(plan) = &s.plan {
+        footer = footer
+            .child(t.button("cancel-load", "Cancel", Button::Secondary, |s| {
+                s.plan = None
+            }))
+            .child(t.button(
+                "confirm-load",
+                "Replace both saves",
+                Button::Destructive,
+                |s| {
+                    if !s.busy
+                        && let Some(plan) = s.plan.take()
+                    {
+                        s.send(Job::Restore(Box::new(plan)));
+                    }
+                },
+            ));
+        restore::preview(&t, plan)
+    } else if let Some(page) = &s.journey {
         footer = footer.child(t.button(
             "close-run",
             "Back to checkpoint",
@@ -1108,7 +1130,11 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                     "restore",
                     "Load checkpoint",
                     Button::Primary,
-                    move |s| s.send(Job::Restore(restore_id.clone())),
+                    move |s| {
+                        s.send(Job::Preview(campfire_core::recovery::Source::Checkpoint(
+                            restore_id.clone(),
+                        )))
+                    },
                 ));
             }
         }
@@ -1376,6 +1402,9 @@ fn main() {
                                 s.select("");
                             }
                             toast::show(s, tx, result, undo);
+                            if let Some(plan) = reply.plan {
+                                s.plan = Some(plan);
+                            }
                             s.busy = false;
                         });
                     }

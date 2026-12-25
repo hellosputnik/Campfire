@@ -219,6 +219,7 @@ struct Retry {
     message: String,
 }
 pub mod installation;
+pub mod recovery;
 pub fn archive_root() -> Result<PathBuf> {
     let base = if cfg!(windows) {
         PathBuf::from(env::var_os("LOCALAPPDATA").context("LOCALAPPDATA missing")?)
@@ -644,28 +645,8 @@ impl Store {
         Ok(n)
     }
     pub fn restore(&self, id: &str) -> Result<()> {
-        self.writable()?;
-        check_recovery(&self.root)?;
-        let p = self
-            .book
-            .points
-            .iter()
-            .find(|p| p.id == id)
-            .context("Unknown checkpoint")?;
-        let b = fs::read(self.root.join("Checkpoints").join(format!("{}.save", p.id)))?;
-        p.verify(&b)?;
-        let v = self.decode(&b)?;
-        ensure!(
-            v["seed"] == p.state["seed"] && v["floor_num"] == p.state["floor_num"],
-            "Checkpoint metadata mismatch"
-        );
-        replace(
-            &self.game_dir()?.join("saves"),
-            &self.root.join("Before restore").join(nonce()),
-            &p.name,
-            &b,
-            closed,
-        )
+        let plan = self.preview(recovery::Source::Checkpoint(id.into()))?;
+        self.confirm(&plan)
     }
 }
 // Use files instead of pipes so a full output buffer cannot block the child.
@@ -761,6 +742,7 @@ fn check_recovery(root: &Path) -> Result<()> {
     Ok(())
 }
 
+#[cfg(test)]
 fn replace(
     dir: &Path,
     undo: &Path,
@@ -768,10 +750,26 @@ fn replace(
     b: &[u8],
     check: impl Fn() -> Result<()>,
 ) -> Result<()> {
+    replace_checked(dir, undo, name, b, None, check)
+}
+fn replace_checked(
+    dir: &Path,
+    undo: &Path,
+    name: &str,
+    b: &[u8],
+    expected: Option<&[Option<String>; 2]>,
+    check: impl Fn() -> Result<()>,
+) -> Result<()> {
     ensure!(valid(name) && !b.is_empty(), "Invalid target");
     check()?;
     let paths = [dir.join(format!("{name}.backUp")), dir.join(name)];
     let old = [prior(&paths[0])?, prior(&paths[1])?];
+    if let Some(expected) = expected {
+        ensure!(
+            &old.each_ref().map(|bytes| bytes.as_deref().map(hash)) == expected,
+            "Saves changed since preview. Review the current files again."
+        );
+    }
     fs::create_dir_all(undo)?;
     for (i, p) in paths.iter().enumerate() {
         if let Some(v) = &old[i] {
@@ -830,7 +828,7 @@ fn replace(
         rollback.with_context(|| format!("{e:#}. Review recovery copies in {undo:?}"))?;
         return Err(e);
     }
-    fs::remove_file(marker)
+    fs::rename(marker, undo.join("restore-completed.json"))
         .with_context(|| format!("Restored; could not clear marker in {undo:?}"))?;
     Ok(())
 }

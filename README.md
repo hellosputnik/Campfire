@@ -52,7 +52,7 @@ The numbered route follows `path_per_floor` (`?` is a mystery room and `—` mar
 
 ### Load a Checkpoint
 
-> **Quit Slay the Spire and wait for Steam to finish syncing first.** Clicking **Load checkpoint** immediately replaces the original character and profile’s autosave and its backup. Keep a separate backup of saves you care about.
+> **Quit Slay the Spire and wait for Steam to finish syncing first.** Click **Load checkpoint** to review the character, profile, destination, and current save. Only **Replace both saves** writes the checkpoint to the autosave and its backup. If either destination changes after preview, review it again. Keep a separate backup of saves you care about.
 
 Campfire copies existing files into `Before restore`, verifies each write, and attempts rollback if a write fails. A notification shows the loaded floor and HP. Relaunch the game, choose the same profile, and select **Continue**.
 

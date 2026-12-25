@@ -191,6 +191,8 @@ pub fn key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
         return false;
     }
     match e.key {
+        Key::Escape if s.plan.is_some() => s.plan = None,
+        _ if s.plan.is_some() => return false,
         Key::Escape if s.journey.is_some() => s.journey = None,
         _ if s.journey.is_some() => return false,
         Key::Escape if s.pending.is_some() => s.pending = None,
