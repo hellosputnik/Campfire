@@ -448,6 +448,19 @@ mod tests {
     }
 
     #[test]
+    fn record_picker_targets_open_timeline() {
+        let mut rt = fixture();
+        let (tx, rx) = std::sync::mpsc::channel();
+        rt.state.tx = Some(tx);
+        rt.frame(0.);
+        click(&mut rt, "open-run");
+        click(&mut rt, "open-record");
+        let path = std::path::PathBuf::from("example.run");
+        rt.resolve_file_dialog(Some(path.clone())).unwrap();
+        rt.frame(0.1);
+        assert!(matches!(rx.try_recv(), Ok(Job::Record(id,p)) if id=="new" && p==path));
+    }
+    #[test]
     fn curate_and_visit_run() {
         let mut rt = sized_fixture((840., 560.), false);
         let (tx, rx) = std::sync::mpsc::channel();

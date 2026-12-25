@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 
 pub struct Page {
     pub id: String,
+    pub record: Option<crate::record::Record>,
     name: TextEdit,
     editing: bool,
 }
@@ -26,6 +27,7 @@ pub fn actions(s: &State, t: &Style, p: &Point) -> El {
                     s.select(&id);
                     s.journey = Some(Page {
                         id: id.clone(),
+                        record: None,
                         name,
                         editing: false,
                     });
@@ -120,24 +122,59 @@ pub fn view(s: &State, t: &Style, page: &Page, width: f32) -> El {
         .child(t.sub(settings).w_full().wrap())
         .child(line(insights(&points),14.,600.,t.gold).w_full().wrap())
         .child(t.sub("Observed in capture order, including Archived. A run can start earlier or end later.").w_full().wrap());
-    body = body.child(t.button(
-        "organize",
-        if page.editing {
-            "Close organizer"
-        } else {
-            "Organize…"
-        },
-        Button::Secondary,
-        |s| {
-            if let Some(page) = &mut s.journey {
-                page.editing = !page.editing
-            }
-        },
-    ));
-    if !page.editing && points.len() > 1 {
+    let open = t
+        .button_face("open-record", "Open .run…", Button::Quiet)
+        .on_press(|s: &mut State, tx: &mut rune::Tx| {
+            let Some(page) = &s.journey else { return };
+            let id = page.id.clone();
+            tx.open_file(
+                rune::FileDialogOptions::new()
+                    .filter("Run history", &["run"])
+                    .add_to_recent(false),
+                move |s: &mut State, answer, tx| match answer {
+                    Ok(Some(path)) => s.send(Job::Record(id.clone(), path)),
+                    Ok(None) => (),
+                    Err(e) => crate::toast::show(
+                        s,
+                        tx,
+                        Err(anyhow::anyhow!("Could not open file picker: {e:?}")),
+                        vec![],
+                    ),
+                },
+            );
+        });
+    let mut tools = row().w_full().gap(6.).child(open);
+    if page.record.is_some() {
+        tools = tools.child(
+            t.button("close-record", "Close record", Button::Secondary, |s| {
+                if let Some(page) = &mut s.journey {
+                    page.record = None
+                }
+            }),
+        );
+    } else {
+        tools = tools.child(t.button(
+            "organize",
+            if page.editing {
+                "Close organizer"
+            } else {
+                "Organize…"
+            },
+            Button::Secondary,
+            |s| {
+                if let Some(page) = &mut s.journey {
+                    page.editing = !page.editing
+                }
+            },
+        ));
+    }
+    body = body.child(tools);
+    if let Some(record) = &page.record {
+        body = body.child(record.view(s, t)).child(t.divider());
+    } else if !page.editing && points.len() > 1 {
         body = body.child(crate::graph::graph(s, t, &points, width - 40.));
     }
-    if page.editing {
+    if page.editing && page.record.is_none() {
         let mut controls = row().w_full().gap(4.).flex_wrap();
         for (key, label, targets) in [
             ("assign-one", "This checkpoint", &points[start..=start]),

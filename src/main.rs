@@ -10,6 +10,7 @@ mod journey;
 mod names;
 mod notes;
 mod preview;
+mod record;
 mod toast;
 #[cfg(test)]
 use campfire_core::paths;
@@ -26,6 +27,7 @@ use std::{
 };
 #[derive(Clone)]
 enum Job {
+    Record(String, PathBuf),
     Collect(Vec<String>, String),
     Bookmark(String, bool),
     Note(String, String),
@@ -35,9 +37,23 @@ enum Job {
     Restore(String),
     Locate(PathBuf),
 }
+#[derive(Default)]
+struct Reply {
+    record: Option<(String, record::Record)>,
+}
 impl Job {
-    fn apply(self, s: &mut Store) -> anyhow::Result<String> {
+    fn apply(self, s: &mut Store, reply: &mut Reply) -> anyhow::Result<String> {
         Ok(match self {
+            Self::Record(id, path) => {
+                let p = s
+                    .book
+                    .points
+                    .iter()
+                    .find(|p| p.id == id)
+                    .ok_or_else(|| anyhow::anyhow!("Unknown checkpoint"))?;
+                reply.record = Some((id, record::Record::load(&path, p)?));
+                String::new()
+            }
             Self::Collect(ids, name) => {
                 s.organize(&ids, Some(&name), None)?;
                 format!("Updated {}", checkpoint_count(ids.len()))
@@ -1320,7 +1336,8 @@ fn main() {
                             Job::Note(id, text) => Some((id.clone(), text.clone())),
                             _ => None,
                         };
-                        let result = job.apply(&mut store);
+                        let mut reply = Reply::default();
+                        let result = job.apply(&mut store, &mut reply);
                         if locating && result.is_ok() {
                             generation += 1;
                             refresh_game(&h, store.game.as_deref(), generation);
@@ -1338,6 +1355,12 @@ fn main() {
                                 Vec::new()
                             };
                             s.book = book;
+                            if let Some((id, record)) = reply.record
+                                && let Some(page) = &mut s.journey
+                                && page.id == id
+                            {
+                                page.record = Some(record);
+                            }
                             if collecting && result.is_ok() {
                                 if let Some(page) = s.journey.take() {
                                     journey::jump(s, &page.id);

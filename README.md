@@ -35,6 +35,12 @@ To split attempts, open the timeline from the first checkpoint of the later atte
 
 - **Notes** are searchable and limited to 100 characters. Right-click a checkpoint to add or edit one. Clear the text and choose **Remove note** to delete it.
 
+### Recorded Paths and Rewards
+
+In **Run timeline**, choose **Open .run…** to inspect a local Slay the Spire run history file. Campfire checks the signed seed, character and ascension. Verify the profile and attempt yourself: multiple attempts can share those settings. The record remains separate from your captures and closes when you leave the timeline.
+
+The numbered route follows `path_per_floor` (`?` is a mystery room and `—` marks a missing entry). Card choices show the recorded floor, pick or skip, and alternatives. Boss relic choices have no assigned floor. These fields follow [public run history examples](https://github.com/MaT1g3R/Slay-the-Spire-data/tree/097aaf3564c2247835162d267cbc7c55d2c9039e/runs/200-rotating-sample/DEFECT). The viewer only shows recorded paths and choices.
+
 | Action | macOS | Windows |
 | --- | --- | --- |
 | Search | ⌘F | Ctrl+F |
