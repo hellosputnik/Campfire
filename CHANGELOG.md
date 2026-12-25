@@ -6,6 +6,7 @@
 - Keep scanning other profiles after capture errors. Limit Java decoding time and delay retries for unchanged failures.
 - Verify both game files after a restore and flag interrupted restores for manual recovery.
 - Keep note drafts available after a failed save and show the error in the editor.
+- Preserve unknown metadata fields in labels.json when editing notes or archiving and returning checkpoints.
 - Run headless desktop tests and formatting checks on pull requests and builds.
 
 ## 0.1.0

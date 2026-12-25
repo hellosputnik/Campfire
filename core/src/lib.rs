@@ -165,10 +165,19 @@ impl Point {
 }
 #[derive(Default, Clone, Serialize, Deserialize)]
 pub struct Tag {
+    #[serde(default)]
     pub label: String,
+    #[serde(default)]
     pub cleared: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     deleted: bool,
+    #[serde(flatten)]
+    extra: BTreeMap<String, Value>,
+}
+impl Tag {
+    fn is_default(&self) -> bool {
+        self.label.is_empty() && !self.cleared && !self.deleted && self.extra.is_empty()
+    }
 }
 #[derive(Clone, Default)]
 pub struct Book {
@@ -416,6 +425,9 @@ impl Store {
             }
             if let Some(c) = clear {
                 t.cleared = c
+            }
+            if t.is_default() {
+                tags.remove(id);
             }
             n += 1;
         }
@@ -1055,6 +1067,205 @@ mod tests {
         assert!(s.book.points.iter().all(|p| !s.book.tag(p).cleared));
         s.edit(&ids[..1], Some(""), None, false)?;
         assert_eq!(s.edit(&ids, None, Some(true), true)?, 2);
+        Ok(())
+    }
+    #[test]
+    fn label_edits_preserve_unknown_metadata_and_prune_default_tags() -> Result<()> {
+        let t = temp();
+        let edited = fixture(b"edited");
+        let plain = fixture(b"plain");
+        let other = fixture(b"other");
+        let orphan_id = format!("WATCHER.autosave-{}", hash(b"orphan"));
+        let default_other_id = format!("IRONCLAD.autosave-{}", hash(b"default-other"));
+        let future_only = fixture(b"future-only");
+
+        let store = Store::open(t.0.clone(), None)?;
+        for (point, bytes) in [
+            (&edited, b"edited".as_slice()),
+            (&plain, b"plain".as_slice()),
+            (&other, b"other".as_slice()),
+            (&future_only, b"future-only".as_slice()),
+        ] {
+            store.persist(point, bytes)?;
+        }
+        drop(store);
+
+        let nested = serde_json::json!({
+            "flag": false,
+            "count": 3,
+            "ratio": 1.5,
+            "empty_obj": {},
+            "nullable": null,
+            "items": [1, "two", {"deep": [true, false]}]
+        });
+        let initial = serde_json::json!({
+            (edited.id.clone()): {
+                "label": "Initial note",
+                "cleared": false,
+                "collection": "Act 3",
+                "bookmarked": true,
+                "nested": nested
+            },
+            (plain.id.clone()): {
+                "label": "Temporary",
+                "cleared": false
+            },
+            (other.id.clone()): {
+                "label": "",
+                "cleared": false,
+                "collection": "Untouched run",
+                "bookmarked": true,
+                "attempts": [{"started": "2026-12-24", "visits": ["a", "b"]}]
+            },
+            (orphan_id.clone()): {
+                "label": "Missing checkpoint",
+                "cleared": true,
+                "custom": {"keep": [1, 2, 3]}
+            },
+            (default_other_id.clone()): {
+                "label": "",
+                "cleared": false
+            },
+            (future_only.id.clone()): {
+                "collection": "Future schema",
+                "bookmarked": true
+            }
+        });
+        let labels_path = t.0.join("labels.json");
+        fs::write(&labels_path, serde_json::to_vec_pretty(&initial)?)?;
+
+        let read_labels =
+            || -> Result<Value> { Ok(serde_json::from_slice(&fs::read(&labels_path)?)?) };
+
+        let mut store = Store::open(t.0.clone(), None)?;
+        assert!(store.warnings.is_empty());
+
+        // Edit note, then blank/clear/recover while preserving all unknown fields.
+        store.edit(
+            std::slice::from_ref(&edited.id),
+            Some("  Updated note  "),
+            None,
+            false,
+        )?;
+        let json = read_labels()?;
+        assert_eq!(json[&edited.id]["label"], "Updated note");
+        assert_eq!(json[&edited.id]["cleared"], false);
+        assert_eq!(json[&edited.id]["collection"], "Act 3");
+        assert_eq!(json[&edited.id]["bookmarked"], true);
+        assert_eq!(json[&edited.id]["nested"], nested);
+
+        // Removing the last known field (blank label with cleared=false) must keep unknown metadata.
+        store.edit(std::slice::from_ref(&edited.id), Some("   "), None, false)?;
+        let json = read_labels()?;
+        assert_eq!(json[&edited.id]["label"], "");
+        assert_eq!(json[&edited.id]["cleared"], false);
+        assert_eq!(json[&edited.id]["collection"], "Act 3");
+        assert_eq!(json[&edited.id]["bookmarked"], true);
+        assert_eq!(json[&edited.id]["nested"], nested);
+
+        // Archive and recover (including protect=true on unlabeled tag) keep unknown metadata.
+        assert_eq!(
+            store.edit(std::slice::from_ref(&edited.id), None, Some(true), true)?,
+            1
+        );
+        let json = read_labels()?;
+        assert_eq!(json[&edited.id]["cleared"], true);
+        assert_eq!(json[&edited.id]["collection"], "Act 3");
+        assert_eq!(json[&edited.id]["bookmarked"], true);
+        assert_eq!(json[&edited.id]["nested"], nested);
+
+        store.edit(std::slice::from_ref(&edited.id), None, Some(false), false)?;
+        let json = read_labels()?;
+        assert_eq!(json[&edited.id]["label"], "");
+        assert_eq!(json[&edited.id]["cleared"], false);
+        assert_eq!(json[&edited.id]["collection"], "Act 3");
+        assert_eq!(json[&edited.id]["bookmarked"], true);
+        assert_eq!(json[&edited.id]["nested"], nested);
+
+        // Plain tags without unknown metadata are pruned once all known fields return to defaults.
+        store.edit(std::slice::from_ref(&plain.id), Some(""), None, false)?;
+        let json = read_labels()?;
+        assert!(json.as_object().unwrap().get(&plain.id).is_none());
+        assert_eq!(store.book.tag(&plain).label, "");
+        assert!(!store.book.tag(&plain).cleared);
+
+        // Clearing then recovering a plain tag also prunes the resulting default tag.
+        store.edit(std::slice::from_ref(&plain.id), None, Some(true), false)?;
+        assert_eq!(read_labels()?[&plain.id]["cleared"], true);
+        store.edit(std::slice::from_ref(&plain.id), None, Some(false), false)?;
+        let json = read_labels()?;
+        assert!(json.as_object().unwrap().get(&plain.id).is_none());
+
+        // Blanking a cleared plain tag keeps it until recovered.
+        store.edit(
+            std::slice::from_ref(&plain.id),
+            Some("keep"),
+            Some(true),
+            false,
+        )?;
+        store.edit(std::slice::from_ref(&plain.id), Some(""), None, false)?;
+        assert_eq!(read_labels()?[&plain.id]["cleared"], true);
+        store.edit(std::slice::from_ref(&plain.id), None, Some(false), false)?;
+        let json = read_labels()?;
+        assert!(json.as_object().unwrap().get(&plain.id).is_none());
+
+        // Unrelated loaded, orphan, default, and future-only records survive untouched.
+        assert_eq!(json[&other.id], initial[&other.id]);
+        assert_eq!(json[&orphan_id], initial[&orphan_id]);
+        assert_eq!(json[&default_other_id], initial[&default_other_id]);
+        assert_eq!(json[&future_only.id]["label"], "");
+        assert_eq!(json[&future_only.id]["cleared"], false);
+        assert_eq!(json[&future_only.id]["collection"], "Future schema");
+        assert_eq!(json[&future_only.id]["bookmarked"], true);
+
+        // Reopen and confirm unknown metadata survives restarts, protect=true, and invalid edits.
+        drop(store);
+        let mut reopened = Store::open(t.0.clone(), None)?;
+        assert!(reopened.warnings.is_empty());
+        reopened.edit(
+            std::slice::from_ref(&future_only.id),
+            Some("Note"),
+            None,
+            false,
+        )?;
+        assert_eq!(
+            reopened.edit(
+                std::slice::from_ref(&future_only.id),
+                None,
+                Some(true),
+                true,
+            )?,
+            0
+        );
+        assert!(
+            reopened
+                .edit(
+                    std::slice::from_ref(&future_only.id),
+                    Some("bad\nline"),
+                    None,
+                    false,
+                )
+                .is_err()
+        );
+        let json = read_labels()?;
+        assert_eq!(json[&future_only.id]["label"], "Note");
+        assert_eq!(json[&future_only.id]["cleared"], false);
+        assert_eq!(json[&future_only.id]["collection"], "Future schema");
+        assert_eq!(json[&future_only.id]["bookmarked"], true);
+        assert_eq!(json[&edited.id]["nested"], nested);
+
+        // Damaged tag types still trigger read-only mode without clobbering labels.json.
+        drop(reopened);
+        let bad = br#"{"bad":{"label":123}}"#;
+        fs::write(&labels_path, bad)?;
+        let mut readonly = Store::open(t.0.clone(), None)?;
+        assert_eq!(readonly.warnings.len(), 1);
+        assert!(
+            readonly
+                .edit(std::slice::from_ref(&edited.id), Some("x"), None, false)
+                .is_err()
+        );
+        assert_eq!(fs::read(&labels_path)?, bad);
         Ok(())
     }
     #[test]
