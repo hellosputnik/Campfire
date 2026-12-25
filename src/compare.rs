@@ -4,34 +4,57 @@ use std::collections::BTreeMap;
 
 impl State {
     pub fn start_comparison(&mut self, id: &str) {
-        self.comparing_attempts = false;
         self.select(id);
         self.compare_from = false;
         self.compare_gold = false;
         self.show_timeline = false;
         self.baseline = Some(id.into());
     }
-    pub fn choose_endpoint(&mut self, id: &str) {
-        self.comparing_attempts = false;
-        if let Some(from) = &self.baseline {
-            if self.compare_from {
-                if *from == self.selected {
-                    self.start_comparison(id);
-                } else if self.selected != id {
-                    self.baseline = Some(id.into());
-                    self.clear_preview();
-                }
-                self.compare_from = false;
-                return;
-            }
-            if from == id {
-                return;
-            }
+    pub fn active_id(&self) -> &str {
+        if self.compare_from
+            && let Some(id) = &self.baseline
+        {
+            id
+        } else {
+            &self.selected
         }
-        self.select(id);
+    }
+    pub fn choose_endpoint(&mut self, id: &str) {
+        let Some(from) = &self.baseline else {
+            self.select(id);
+            return;
+        };
+        if self.compare_from && from == &self.selected {
+            self.start_comparison(id);
+            return;
+        }
+        let fixed = if self.compare_from {
+            &self.selected
+        } else {
+            from
+        };
+        if fixed == id {
+            return;
+        }
+        let find = |id: &str| self.book.points.iter().find(|p| p.id == id);
+        let (Some(new), Some(old)) = (find(id), find(fixed)) else {
+            return;
+        };
+        self.compare_from = new.capture_order(old).is_lt();
+        let (a, b) = if self.compare_from {
+            (new, old)
+        } else {
+            (old, new)
+        };
+        self.baseline = Some(a.id.clone());
+        let to = b.id.clone();
+        self.select(&to);
     }
     pub fn end_comparison(&mut self) {
-        self.comparing_attempts = false;
+        if self.compare_from {
+            self.selected = self.active_id().to_owned();
+        }
+        self.compare_from = false;
         if self.baseline.take().is_some() {
             self.clear_preview();
             if self
@@ -622,8 +645,7 @@ fn change_label(
 ) -> (&'static str, rune::Color) {
     if matches!((&c.before,&c.after),(Some(x),Some(y)) if x.id==y.id) {
         ("Saved value", t.gold)
-    } else if s.comparing_attempts || crate::history::Run::of(s, a) != crate::history::Run::of(s, b)
-    {
+    } else if crate::history::Run::of(s, a) != crate::history::Run::of(s, b) {
         match (&c.before, &c.after) {
             (None, _) => ("Extra in To", t.secondary),
             (_, None) => ("Extra in From", t.secondary),
@@ -688,19 +710,11 @@ pub fn view(s: &State, t: &Style, from: &Point, to: Option<&Point>, width: f32) 
     let mut header = row().w_full().gap(20.).child(endpoint(s, t, from, "From"));
     let mut body = col().w_full().padding(22.).gap(15.);
     if let Some(to) = to {
-        let points = if s.comparing_attempts {
-            vec![]
-        } else {
-            crate::graph::series(s, from, to)
-        };
+        let points = crate::graph::series(s, from, to);
         if points.is_empty() {
             header = header.child(endpoint(s, t, to, "To"));
             body = body
-                .child(if s.comparing_attempts {
-                    line("Replay comparison", 20., 700., t.ink).key("compare-replay")
-                } else {
-                    line("Different runs", 20., 700., t.ink).key("different-runs")
-                })
+                .child(line("Different runs", 20., 700., t.ink).key("different-runs"))
                 .child(header);
         } else {
             body = body.child(crate::graph::graph(s, t, &points, width - 44.));
@@ -946,7 +960,7 @@ mod tests {
         assert!(changes(&a, &a, true).is_empty());
     }
     #[test]
-    fn replay_comparison_uses_side_by_side_labels_in_same_collection() {
+    fn different_runs_use_side_by_side_labels() {
         let a = Point {
             id: "a".into(),
             name: "IRONCLAD.autosave".into(),
@@ -975,7 +989,7 @@ mod tests {
                 ]
             }),
         };
-        let mut s = State::default();
+        let s = State::default();
         let t = Style::new(true);
         let diff = changes(&a, &b, true);
         let labels = |s: &State| {
@@ -984,7 +998,13 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         assert_eq!(labels(&s), ["Upgraded", "Saved value", "Added", "Removed"]);
-        s.comparing_attempts = true;
+        let mut b = b.clone();
+        b.name = "WATCHER.autosave".into();
+        let labels = |s: &State| {
+            diff.iter()
+                .map(|c| change_label(s, &a, &b, c, &t).0)
+                .collect::<Vec<_>>()
+        };
         assert_eq!(
             labels(&s),
             [

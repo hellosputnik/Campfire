@@ -225,7 +225,9 @@ fn upgrade_v020_to_021_to_upcoming_and_rollback_to_021_to_upcoming() -> Result<(
     assert!(returned.book.tag(&other).bookmarked && returned.book.tag(&other).practice);
 
     // Removing the last known upcoming field on plain must still keep its nested future metadata.
-    returned.practice(PLAIN_ID, false)?;
+    assert!(returned.book.is_bookmarked(&plain));
+    returned.organize(&[PLAIN_ID.into()], None, Some(false))?;
+    assert!(!returned.book.is_bookmarked(&plain));
     returned.link_visit(BOSS_ID, 0, ARCHIVED_ID, false)?;
     drop(returned);
 

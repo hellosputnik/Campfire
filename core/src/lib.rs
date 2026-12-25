@@ -137,6 +137,11 @@ pub struct Point {
     pub state: Value,
 }
 impl Point {
+    pub fn capture_order(&self, other: &Self) -> std::cmp::Ordering {
+        self.date
+            .total_cmp(&other.date)
+            .then_with(|| self.id.cmp(&other.id))
+    }
     pub fn same_settings(&self, other: &Self) -> bool {
         self.name == other.name
             && ["seed", "ascension_level", "daily_date"].iter().all(|key| {
@@ -304,7 +309,9 @@ impl Book {
         self.tags.get(&p.id).is_some_and(|t| t.cleared)
     }
     pub fn is_bookmarked(&self, p: &Point) -> bool {
-        self.tags.get(&p.id).is_some_and(|t| t.bookmarked)
+        self.tags
+            .get(&p.id)
+            .is_some_and(|t| t.bookmarked || t.practice)
     }
     pub fn is_practice(&self, p: &Point) -> bool {
         self.tags.get(&p.id).is_some_and(|t| t.practice)
@@ -787,7 +794,7 @@ impl Store {
         Ok(())
     }
     fn sort(&mut self) {
-        self.book.points.sort_by(|a, b| b.date.total_cmp(&a.date))
+        self.book.points.sort_by(|a, b| b.capture_order(a))
     }
     fn persist(&self, p: &Point, b: &[u8]) -> Result<()> {
         let a = self.root.join("Checkpoints");
@@ -892,6 +899,10 @@ impl Store {
             }
             if let Some(value) = bookmark {
                 tag.bookmarked = value;
+                // Legacy marks remain intact until an explicit removal.
+                if !value {
+                    tag.practice = false;
+                }
             }
             if tag.is_default() {
                 tags.remove(id);
@@ -1792,7 +1803,7 @@ mod tests {
         assert_eq!(json[&edited.id]["cleared"], true);
         assert_eq!(json[&edited.id]["collection"], "Heart prep");
         assert!(json[&edited.id].get("bookmarked").is_none());
-        assert_eq!(json[&edited.id]["practice"], true);
+        assert!(!store.book.is_bookmarked(&edited));
         assert_eq!(
             json[&edited.id]["attempts"][0]["visits"],
             serde_json::json!([archived.id])
@@ -1832,8 +1843,7 @@ mod tests {
         // Removing the last known field on a plain entry without unknown metadata prunes it.
         store.edit(std::slice::from_ref(&plain.id), Some(""), None, false)?;
         store.organize(std::slice::from_ref(&plain.id), Some(""), Some(false))?;
-        assert!(read_labels()?.as_object().unwrap().get(&plain.id).is_some());
-        store.practice(&plain.id, false)?;
+        assert!(!store.book.is_bookmarked(&plain));
         assert!(read_labels()?.as_object().unwrap().get(&plain.id).is_none());
 
         // Deleting an archived visit removes its link while preserving unknown tag and attempt fields.

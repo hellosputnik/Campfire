@@ -136,7 +136,7 @@ fn thumbnail(data: &[u8], stride: usize, x: usize, y: usize, w: usize, h: usize)
             let mut rgb = [0u16; 3];
             for dy in 0..4 {
                 let start = ((y + j * 4 + dy) * stride + x + i * 4) * 4;
-                for pixel in data[start..start + 16].chunks_exact(4) {
+                for pixel in data[start..start + 16].as_chunks::<4>().0 {
                     for c in 0..3 {
                         rgb[c] += pixel[c] as u16;
                     }
@@ -161,7 +161,7 @@ mod portrait_tests {
     #[test]
     fn face_crop_respects_row_stride() {
         let mut data = vec![0; 8 * 8 * 4];
-        for row in data.chunks_exact_mut(32).skip(4) {
+        for row in &mut data.as_chunks_mut::<32>().0[4..] {
             row[16..].fill(180);
         }
         let crop = thumbnail(&data, 8, 4, 4, 4, 4);

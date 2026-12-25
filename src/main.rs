@@ -14,7 +14,6 @@ mod notes;
 mod perf;
 mod preview;
 mod record;
-mod replay;
 mod restore;
 mod toast;
 #[cfg(test)]
@@ -36,12 +35,10 @@ use std::{
 #[derive(Clone)]
 enum Job {
     Export(PathBuf, Vec<String>, campfire_core::share::Format),
-    Link(String, usize, String, bool),
     Health,
     Record(String, PathBuf),
     Collect(Vec<String>, String),
     Bookmark(String, bool),
-    Practice(String, bool),
     Note(String, String),
     Archive(Vec<String>, bool),
     Delete(Vec<String>),
@@ -62,15 +59,6 @@ impl Job {
             Self::Export(parent, ids, format) => {
                 let dir = s.export(&parent, &ids, format)?;
                 format!("Saved {}", dir.file_name().unwrap().to_string_lossy())
-            }
-            Self::Link(root, index, visit, link) => {
-                s.link_visit(&root, index, &visit, link)?;
-                if link {
-                    "Linked to replay"
-                } else {
-                    "Removed from replay"
-                }
-                .into()
             }
             Self::Health => {
                 let mut warnings = s.warnings.clone();
@@ -104,15 +92,6 @@ impl Job {
             Self::Bookmark(id, on) => {
                 s.organize(&[id], None, Some(on))?;
                 if on { "Bookmarked" } else { "Bookmark removed" }.into()
-            }
-            Self::Practice(id, on) => {
-                s.practice(&id, on)?;
-                if on {
-                    "Added to practice"
-                } else {
-                    "Removed from practice"
-                }
-                .into()
             }
             Self::Note(id, note) => {
                 s.edit(&[id], Some(&note), None, false)?;
@@ -178,8 +157,6 @@ fn checkpoint_count(n: usize) -> String {
 }
 
 struct State {
-    replay: Option<String>,
-    comparing_attempts: bool,
     health: Option<restore::Health>,
     plan: Option<campfire_core::recovery::Plan>,
     journey: Option<journey::Page>,
@@ -212,14 +189,14 @@ struct State {
     archive_warning: bool,
     missing_game: bool,
     art_generation: u64,
+    mark_hover: bool,
+    mark_focus: bool,
     busy: bool,
     about: bool,
 }
 impl Default for State {
     fn default() -> Self {
         Self {
-            replay: None,
-            comparing_attempts: false,
             health: None,
             plan: None,
             journey: None,
@@ -252,6 +229,8 @@ impl Default for State {
             archive_warning: false,
             missing_game: false,
             art_generation: 0,
+            mark_hover: false,
+            mark_focus: false,
             busy: false,
             about: false,
         }
@@ -287,11 +266,12 @@ impl State {
         }
     }
     pub fn clear_preview(&mut self) {
+        self.mark_hover = false;
+        self.mark_focus = false;
         self.hover = None;
         self.focus_preview = None;
     }
     fn select(&mut self, id: &str) {
-        self.replay = None;
         self.health = None;
         self.plan = None;
         self.journey = None;
@@ -309,14 +289,6 @@ impl State {
         self.select("");
         self.query.clear()
     }
-    fn show_practice(&mut self) {
-        if self.note.is_none() && !self.busy {
-            self.end_comparison();
-            self.tab(false);
-            self.filter = None;
-            self.query = TextEdit::new("is:practice");
-        }
-    }
     fn set_about(&mut self, open: bool) {
         self.clear_preview();
         self.about = open;
@@ -332,15 +304,68 @@ impl State {
         }
     }
 }
-fn checkpoint_title(p: &Point, tag: &campfire_core::Tag) -> String {
-    let mut title = floor(p);
-    if tag.practice {
-        title.insert_str(0, "Practice · ");
+static MARK: Icon = Icon::svg(
+    "bookmark-solid",
+    r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="white" d="M5 3H19V21L12 16L5 21Z"/></svg>"#,
+);
+static OUTLINE: Icon = Icon::svg(
+    "bookmark-outline",
+    r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="none" stroke="white" stroke-width="2" stroke-linejoin="round" d="M5 3H19V21L12 16L5 21Z"/></svg>"#,
+);
+fn ribbon(t: &Style, marked: bool, size: f32) -> El {
+    icon(if marked { &MARK } else { &OUTLINE }, size).color(if marked {
+        t.gold
+    } else {
+        t.secondary
+    })
+}
+fn bookmark(s: &State, t: &Style, p: &Point) -> El {
+    let marked = s.book.is_bookmarked(p);
+    let id = p.id.clone();
+    let label = if marked {
+        "Remove bookmark"
+    } else {
+        "Add bookmark"
+    };
+    let mut button = row()
+        .key("bookmark")
+        .role("button")
+        .label(label)
+        .focusable(true)
+        .size(32., 32.)
+        .center()
+        .radius(6.)
+        .hover(t.ink.alpha(0.09))
+        .child(ribbon(t, marked, 23.))
+        .hover_tracks_bounds()
+        .on_hover_change(|s: &mut State, enter, tx| {
+            s.mark_hover = enter && tx.is_hovered("bookmark")
+        })
+        .on_focus_change(|s: &mut State, focus, tx| s.mark_focus = focus && tx.focus_visible())
+        .on_visible(|s: &mut State, visible, _| {
+            if !visible {
+                s.mark_hover = false;
+                s.mark_focus = false;
+            }
+        })
+        .on_press(move |s: &mut State| s.send(Job::Bookmark(id.clone(), !marked)));
+    if s.mark_focus {
+        button = button.border(2., t.gold);
     }
-    if tag.bookmarked {
-        title.insert_str(0, "★ ");
+    if (s.mark_hover || s.mark_focus) && !s.about && s.note.is_none() {
+        button = button.child(
+            row()
+                .key("bookmark-tip")
+                .anchored("bookmark", rune::Side::Bottom, rune::Align::Center, 4.)
+                .padding(6.)
+                .fill(t.control)
+                .radius(5.)
+                .hover_passes_below()
+                .wheel_passes_below()
+                .child(line(label, 12., 500., t.ink)),
+        );
     }
-    title
+    button
 }
 fn hero(p: &Point) -> String {
     match Hero::parse(&p.name) {
@@ -749,12 +774,7 @@ impl Style {
                     })
                     .child(list),
             );
-        if s.baseline.is_some()
-            || s.journey.is_some()
-            || s.plan.is_some()
-            || s.health.is_some()
-            || s.replay.is_some()
-        {
+        if s.baseline.is_some() || s.journey.is_some() || s.plan.is_some() || s.health.is_some() {
             return left;
         }
         let eligible_count = visible
@@ -784,7 +804,7 @@ impl Style {
                     format!("Delete {count}"),
                     Button::Danger,
                     format!(
-                        "This permanently deletes {count}{note_text} from the expanded results in Archived, including replay histories rooted here and links to these checkpoints. You can’t undo this. Game saves and recovery backups won’t change."
+                        "This permanently deletes {count}{note_text} from the expanded results in Archived, including associated notes and restore history. You can’t undo this. Game saves and recovery backups won’t change."
                     ),
                 )
             } else {
@@ -792,9 +812,7 @@ impl Style {
                     "These {count} will move to Archived. You can return them to History at any time. Your game saves won’t change."
                 );
                 if eligible_count < visible.len() {
-                    question.push_str(
-                        " Practice checkpoints, bookmarks and notes will stay in History.",
-                    );
+                    question.push_str(" Bookmarks and notes will stay in History.");
                 }
                 (
                     "clear-visible",
@@ -831,9 +849,14 @@ impl Style {
     }
     fn sidebar_row(&self, s: &State, p: &Point, selected: &str, can_compare: bool) -> El {
         let id = p.id.clone();
-        let pinned = s.baseline.as_deref() == Some(id.as_str());
+        let from = s.baseline.as_deref() == Some(id.as_str());
+        let pinned = if s.compare_from {
+            id == s.selected
+        } else {
+            from
+        };
         let chosen = if s.baseline.is_some() {
-            id == s.selected && !pinned
+            id == s.active_id() && !pinned
         } else {
             id == selected
         };
@@ -862,12 +885,9 @@ impl Style {
         };
         let floor_label = format!("Floor {} · {room_label}", p.state["floor_num"]);
         let tag = s.book.tag_ref(p);
-        let mut title = floor_label.clone();
-        if tag.is_some_and(|t| t.practice) {
-            title.insert_str(0, "Practice · ");
-        }
-        if tag.is_some_and(|t| t.bookmarked) {
-            title.insert_str(0, "★ ");
+        let mut heading = row().center_y().w_full().gap(4.);
+        if s.book.is_bookmarked(p) {
+            heading = heading.child(ribbon(self, true, 15.));
         }
         let item = row()
             .key(id.clone())
@@ -898,15 +918,17 @@ impl Style {
             .w(0.)
             .gap(4.)
             .child(
-                row()
-                    .center_y()
-                    .w_full()
-                    .gap(4.)
-                    .child(line(title, 13., 650., fg).grow(1.).shrink().truncate_fade())
+                heading
+                    .child(
+                        line(floor_label, 13., 650., fg)
+                            .grow(1.)
+                            .shrink()
+                            .truncate_fade(),
+                    )
                     .child(line(
-                        if pinned {
+                        if from {
                             "From".into()
-                        } else if chosen && s.baseline.is_some() {
+                        } else if id == s.selected && s.baseline.is_some() {
                             "To".into()
                         } else {
                             format!("{} HP", p.state["current_health"])
@@ -1068,7 +1090,14 @@ impl Style {
             .grow(1.)
             .w(0.)
             .gap(12.)
-            .child(line(floor(p), 27., 700., self.ink).w_full().wrap())
+            .child(
+                row()
+                    .center_y()
+                    .w_full()
+                    .gap(6.)
+                    .child(line(floor(p), 27., 700., self.ink).shrink().wrap())
+                    .child(bookmark(s, self, p)),
+            )
             .child(
                 row()
                     .center_y()
@@ -1117,7 +1146,6 @@ impl Style {
             .padding(24.)
             .gap(15.)
             .child(header)
-            .child(journey::actions(s, self, p))
             .child(self.divider())
             .child(
                 deck_header
@@ -1242,17 +1270,6 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             s.clear_preview();
         }));
         restore::browser(s, &t, health)
-    } else if let Some(id) = &s.replay {
-        footer = footer.child(t.button(
-            "close-replay",
-            "Back to checkpoint",
-            Button::Secondary,
-            |s| {
-                s.replay = None;
-                s.clear_preview();
-            },
-        ));
-        replay::view(s, &t, id)
     } else if let Some(page) = &s.journey {
         footer =
             footer.child(
@@ -1311,15 +1328,6 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             .points
             .iter()
             .find(|p| p.id == s.selected && p.id != from.id);
-        if to.is_some() {
-            footer = footer.child(
-                t.button("swap-compare", "Swap sides", Button::Secondary, |s| {
-                    if let Some(id) = s.baseline.replace(s.selected.clone()) {
-                        s.select(&id);
-                    }
-                }),
-            );
-        }
         footer = footer.child(t.button(
             "end-compare",
             "Done",
@@ -1335,6 +1343,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         )
     } else if let Some(p) = selected {
         let id = p.id.clone();
+        footer = footer.child(journey::action(&t, p));
         if s.book.points.len() > 1 {
             let pin = id.clone();
             footer = footer.child(t.button(
@@ -1353,12 +1362,9 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             ));
         } else {
             let restore_id = id.clone();
-            footer = footer.child(t.button(
-                "clear",
-                "Archive checkpoint",
-                Button::Secondary,
-                move |s| s.send(Job::Archive(vec![id.clone()], false)),
-            ));
+            footer = footer.child(t.button("clear", "Archive", Button::Secondary, move |s| {
+                s.send(Job::Archive(vec![id.clone()], false))
+            }));
             if !s.missing_game {
                 footer = footer.child(t.button(
                     "restore",
@@ -1549,16 +1555,11 @@ fn about_menu_item() -> rune::MenuItem<State> {
     }
 }
 
-fn file_menu_items() -> [rune::MenuItem<State>; 3] {
+fn file_menu_items() -> [rune::MenuItem<State>; 2] {
     [
         rune::MenuItem::new("Locate Game…", locate)
             .id("locate-game")
             .menu("File"),
-        rune::MenuItem::new("Show Practice", |s: &mut State, _: &mut rune::Tx| {
-            s.show_practice();
-        })
-        .id("show-practice")
-        .menu("File"),
         rune::MenuItem::new("Capture & Recovery", |s: &mut State, _: &mut rune::Tx| {
             s.open_capture_recovery();
         })
@@ -1637,10 +1638,8 @@ fn main() {
                         };
                         let mutates_book = matches!(
                             job,
-                            Job::Link(..)
-                                | Job::Collect(..)
+                            Job::Collect(..)
                                 | Job::Bookmark(..)
-                                | Job::Practice(..)
                                 | Job::Note(..)
                                 | Job::Archive(..)
                                 | Job::Delete(..)

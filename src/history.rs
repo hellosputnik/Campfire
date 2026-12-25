@@ -40,8 +40,6 @@ struct Entry {
     hero: Option<Hero>,
     cleared: bool,
     bookmarked: bool,
-    practice: bool,
-    has_replay: bool,
     prior_idx: Option<u32>,
     hp: Option<i64>,
     gold: Option<i64>,
@@ -287,9 +285,7 @@ impl HistoryIndex {
                 run_id,
                 hero: Hero::parse(&p.name).map(|v| v.0),
                 cleared: tag.is_some_and(|t| t.cleared),
-                bookmarked: tag.is_some_and(|t| t.bookmarked),
-                practice: tag.is_some_and(|t| t.practice),
-                has_replay: !book.attempts(p).is_empty(),
+                bookmarked: book.is_bookmarked(p),
                 prior_idx: None,
                 hp: p.state["current_health"].as_i64(),
                 gold: p.state["gold"].as_i64(),
@@ -344,9 +340,7 @@ impl State {
     }
 
     fn history_indexed(&self, q: &str, change: Option<(&str, &str)>) -> History<'_> {
-        let need_text = change.is_none()
-            && !q.is_empty()
-            && !matches!(q, "is:bookmark" | "is:practice" | "is:replay");
+        let need_text = change.is_none() && !q.is_empty() && !matches!(q, "is:bookmark");
 
         let mut cache = self.history_index.borrow_mut();
         let rebuild = cache
@@ -360,11 +354,11 @@ impl State {
             idx.text = Some(TextIndex::build(&self.book, &self.names));
         }
 
-        let selected_run_id = if self.selected.is_empty() {
+        let selected_run_id = if self.active_id().is_empty() {
             None
         } else {
             idx.id_to_idx
-                .get(&self.selected)
+                .get(self.active_id())
                 .map(|&i| idx.entries[i].run_id)
         };
         let numeric_change = match change {
@@ -405,8 +399,6 @@ impl State {
                     }),
                 },
                 None if q == "is:bookmark" => entry.bookmarked,
-                None if q == "is:practice" => entry.practice,
-                None if q == "is:replay" => entry.has_replay,
                 None if q.is_empty() => true,
                 None => {
                     let text = idx.text.as_ref().unwrap();
@@ -456,13 +448,13 @@ impl State {
             .filter(|g| g.open)
             .flat_map(|g| g.points.iter().copied())
             .collect();
-        let selected = if self.selected.is_empty() {
+        let selected = if self.active_id().is_empty() {
             visible.first().copied()
         } else {
             visible
                 .iter()
                 .copied()
-                .find(|p| p.id == self.selected)
+                .find(|p| p.id == self.active_id())
                 .or_else(|| visible.first().copied())
         };
         History {
@@ -488,13 +480,13 @@ impl State {
         let mut index: HashMap<RunKey<'_>, usize> = HashMap::new();
         let mut count = 0;
         let mut oldest: HashMap<RunKey<'_>, &str> = HashMap::new();
-        let selected_run = if self.selected.is_empty() {
+        let selected_run = if self.active_id().is_empty() {
             None
         } else {
             self.book
                 .points
                 .iter()
-                .find(|p| p.id == self.selected)
+                .find(|p| p.id == self.active_id())
                 .map(|p| RunKey::of(&self.book, p))
         };
         for (point_idx, p) in self.book.points.iter().enumerate() {
@@ -510,8 +502,6 @@ impl State {
                         crate::compare::matches_change(self, a, p, kind, term.trim())
                     }),
                     None if q == "is:bookmark" => self.book.is_bookmarked(p),
-                    None if q == "is:practice" => self.book.is_practice(p),
-                    None if q == "is:replay" => !self.book.attempts(p).is_empty(),
                     None => {
                         q.is_empty()
                             || crate::names::contains_lower(run_key.4, q)
@@ -559,13 +549,13 @@ impl State {
             .filter(|g| g.open)
             .flat_map(|g| g.points.iter().copied())
             .collect();
-        let selected = if self.selected.is_empty() {
+        let selected = if self.active_id().is_empty() {
             visible.first().copied()
         } else {
             visible
                 .iter()
                 .copied()
-                .find(|p| p.id == self.selected)
+                .find(|p| p.id == self.active_id())
                 .or_else(|| visible.first().copied())
         };
         History {
@@ -677,11 +667,6 @@ pub fn key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
             s.clear_preview();
         }
         _ if s.health.is_some() => return false,
-        Key::Escape if s.replay.is_some() => {
-            s.replay = None;
-            s.clear_preview();
-        }
-        _ if s.replay.is_some() => return false,
         Key::Escape if s.journey.is_some() => {
             s.journey = None;
             s.clear_preview();
@@ -752,7 +737,7 @@ mod tests {
         })
         .headless_runtime(size, Env::new(dark, 1.));
         for (id, seed, floor) in [("new", 1, 10), ("other", 2, 41), ("prior", 1, 9)] {
-            rt.state.book.points.push(Point{id:id.into(),name:"IRONCLAD.autosave".into(),date:0.,digest:String::new(),
+            rt.state.book.points.push(Point{id:id.into(),name:"IRONCLAD.autosave".into(),date:3.-rt.state.book.points.len() as f64,digest:String::new(),
             state:json!({"seed":seed,"floor_num":floor,"current_health":60,"max_health":80,"gold":110,
                 "cards":[{"id":"Strike_R"},{"id":"Strike_R","upgrades":1},{"id":"Bludgeon"},{"id":"Inflame"}],
                 "relics":["Anchor","Ginger"]})});
@@ -896,8 +881,6 @@ mod tests {
             "[\"purewater\"",
             "zzzznomatch",
             "is:bookmark",
-            "is:practice",
-            "is:replay",
             "hp:-3",
             "gold:+20",
             "gained:lantern",
@@ -1109,7 +1092,7 @@ mod tests {
         rt.resolve_file_dialog(Some(choice.clone())).unwrap();
         rt.frame(0.1);
         assert!(matches!(rx.try_recv(),Ok(Job::Locate(path)) if path==choice));
-        for w in rt.overflow_warnings() {
+        if let Some(w) = rt.overflow_warnings().into_iter().next() {
             panic!("{}", w.message)
         }
     }
@@ -1125,11 +1108,30 @@ mod tests {
         assert!(rt.find("grid-Strike_R-0").is_some());
         click(&mut rt, "deck-list");
         assert!(rt.find("card-Strike_R-0").is_some());
-        for warning in rt.overflow_warnings() {
+        if let Some(warning) = rt.overflow_warnings().into_iter().next() {
             panic!("{}", warning.message)
         }
     }
 
+    #[test]
+    fn replacing_endpoints_follows_time_even_on_revisits_and_ties() {
+        let mut rt = fixture();
+        let s = &mut rt.state;
+        s.start_comparison("other");
+        s.choose_endpoint("prior");
+        assert_eq!(s.active_id(), "prior");
+        s.choose_endpoint("new");
+        assert_eq!(s.baseline.as_deref(), Some("other"));
+        assert_eq!(s.active_id(), "new");
+        s.book.points[2].date = 2.;
+        s.choose_endpoint("prior");
+        assert_eq!(s.baseline.as_deref(), Some("other"));
+        assert_eq!(s.selected, "prior");
+        s.compare_from = true;
+        s.choose_endpoint("new");
+        assert_eq!(s.baseline.as_deref(), Some("prior"));
+        assert_eq!(s.selected, "new");
+    }
     #[test]
     fn adaptive_plot() {
         for n in [2, 3, 40] {
@@ -1138,12 +1140,13 @@ mod tests {
             for i in 2..n {
                 let mut point = rt.state.book.points[0].clone();
                 point.id = format!("middle-{i}");
+                point.date = 1. + i as f64 / n as f64;
                 point.state["floor_num"] = json!(i);
                 rt.state.book.points.insert(1, point);
             }
             rt.state.book.points.last_mut().unwrap().state["gold"] = json!(200);
             rt.state.start_comparison("new");
-            rt.state.select("prior");
+            rt.state.choose_endpoint("prior");
             rt.frame(0.4);
             let end = format!("plot-point-{}", n - 1);
             let (x, y) = rt.find("plot-point-0").unwrap();
@@ -1151,17 +1154,16 @@ mod tests {
             assert!(x2 - x > 430. && (y - y2).abs() < 1.);
             assert!(rt.find("metric-relics").is_some());
             click(&mut rt, "plot-gold");
-            assert!(rt.find(&end).unwrap().1 < rt.find("plot-point-0").unwrap().1);
+            assert!(rt.find(&end).unwrap().1 > rt.find("plot-point-0").unwrap().1);
             if n > 2 {
                 click(&mut rt, "timeline");
                 assert!(rt.find("floor-list").is_some());
                 assert!(rt.find("metric-gold").is_some());
             }
-            for w in rt.overflow_warnings() {
+            if let Some(w) = rt.overflow_warnings().into_iter().next() {
                 panic!("{}", w.message)
             }
-            click(&mut rt, "swap-compare");
-            assert!(rt.find(&end).unwrap().1 > rt.find("plot-point-0").unwrap().1);
+            assert!(rt.find("swap-compare").is_none());
             click(&mut rt, "pick-from");
             click(&mut rt, "filter-Silent");
             click(&mut rt, "other");
@@ -1173,7 +1175,7 @@ mod tests {
         }
     }
     #[test]
-    fn choose_any_checkpoint_and_swap() {
+    fn choose_any_checkpoint_in_time_order() {
         for (size, dark) in [
             ((840., 560.), true),
             ((970., 690.), false),
@@ -1194,14 +1196,14 @@ mod tests {
             assert!(rt.find("restore").is_none() && rt.find("swap-compare").is_none());
             click(&mut rt, "filter-Silent");
             click(&mut rt, "other");
-            assert_eq!(rt.state.selected, "other");
+            assert_eq!(rt.state.active_id(), "other");
             assert!(rt.find("metric-gold").is_some());
             assert!(rt.find("diff-Deck-0").is_some());
             assert!(rt.find("diff-Relics-0").is_some());
-            for w in rt.overflow_warnings() {
+            if let Some(w) = rt.overflow_warnings().into_iter().next() {
                 panic!("{}", w.message)
             }
-            click(&mut rt, "swap-compare");
+            assert!(rt.find("swap-compare").is_none());
             assert_eq!(rt.state.baseline.as_deref(), Some("other"));
             assert_eq!(rt.state.selected, "new");
             assert!(rt.find("restore").is_none());
@@ -1223,11 +1225,13 @@ mod tests {
         rt.frame(0.);
         click(&mut rt, "start-compare");
         click(&mut rt, "prior");
+        // Comparisons follow capture order. The upgraded Strike and Anchor
+        // are both on the newer checkpoint, even when it was selected first.
         for (key, part) in [
-            ("diff-Deck-0-from", "card-type"),
-            ("diff-Relics-0-from", "relic-tier"),
+            ("diff-Deck-0-to", "card-type"),
+            ("diff-Relics-0-to", "relic-tier"),
         ] {
-            let (x, y) = rt.find(key).unwrap();
+            let (x, y) = rt.find(key).unwrap_or_else(|| panic!("missing {key}"));
             rt.pointer_move(x, y);
             rt.frame(0.3);
             assert!(rt.find(part).is_some(), "{key}");
@@ -1251,161 +1255,23 @@ mod tests {
         assert_eq!(rt.state.history().count, 0);
     }
     #[test]
-    fn replay_links_and_comparisons_use_only_selected_endpoints() {
-        let mut rt = sized_fixture((840., 560.), true);
-        let root = std::env::temp_dir().join(format!("campfire-replays-{}", std::process::id()));
-        std::fs::create_dir(&root).unwrap();
-        let labels = json!({"prior":{"cleared":false,"label":"","practice":true,"attempts":[
-            {"started":"2026-01-01 10:00:00 UTC","visits":["first"]},
-            {"started":"2026-01-01 11:00:00 UTC","visits":["new"]}
-        ]}});
-        std::fs::write(
-            root.join("labels.json"),
-            serde_json::to_vec(&labels).unwrap(),
-        )
-        .unwrap();
-        let mut store = crate::Store::open(root.clone(), None).unwrap();
+    fn legacy_marks_are_bookmarks() {
+        let mut rt = fixture();
+        let root = std::env::temp_dir().join(format!("campfire-old-marks-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("labels.json"), r#"{"new":{"practice":true}}"#).unwrap();
+        let mut store = campfire_core::Store::open(root.clone(), None).unwrap();
         store.book.points = rt.state.book.points.clone();
-        let mut first = store.book.points[0].clone();
-        first.id = "first".into();
-        first.state["floor_num"] = json!(12);
-        store.book.points.insert(1, first);
-        rt.state.book = store.book.clone();
-        drop(store);
-        std::fs::remove_dir_all(root).unwrap();
-        for q in ["is:replay", "is:practice"] {
-            rt.state.query = rune::TextEdit::new(q);
-            assert_eq!(rt.state.history().selected.unwrap().id, "prior");
-        }
-        rt.state.query.clear();
+        rt.state.set_book(store.book.clone());
         let (tx, rx) = std::sync::mpsc::channel();
         rt.state.tx = Some(tx);
         rt.frame(0.);
-        click(&mut rt, "replays");
-        assert!(rt.overflow_warnings().is_empty());
-        click(&mut rt, "link-prior-1");
-        assert!(
-            matches!(rx.try_recv(),Ok(Job::Link(root,1,id,false)) if root=="prior" && id=="new")
-        );
-        rt.state.busy = false;
-        click(&mut rt, "previous-prior-1");
-        assert!(rt.find("compare-replay").is_some());
-        assert!(rt.find("range-plot").is_none());
-        assert_eq!(rt.state.baseline.as_deref(), Some("first"));
-        assert_eq!(rt.state.selected, "new");
-        // Swapping sides keeps replay comparison mode without fabricating a route graph.
-        click(&mut rt, "swap-compare");
-        assert!(rt.find("compare-replay").is_some());
-        assert!(rt.find("range-plot").is_none());
-        assert_eq!(rt.state.baseline.as_deref(), Some("new"));
-        assert_eq!(rt.state.selected, "first");
-        click(&mut rt, "end-compare");
-        // Compare to start also suppresses the route graph.
-        click(&mut rt, "replays");
-        click(&mut rt, "start-prior-1");
-        assert!(rt.find("compare-replay").is_some());
-        assert!(rt.find("range-plot").is_none());
-        assert_eq!(rt.state.baseline.as_deref(), Some("prior"));
-        assert_eq!(rt.state.selected, "new");
-    }
-    #[test]
-    fn replay_same_endpoint_suppresses_attempt_compare_and_visit_jump_works() {
-        let mut rt = sized_fixture((840., 560.), true);
-        let root =
-            std::env::temp_dir().join(format!("campfire-replays-same-{}", std::process::id()));
-        std::fs::create_dir(&root).unwrap();
-        let labels = json!({
-            "prior": {
-                "cleared": true,
-                "label": "",
-                "attempts": [
-                    {"started": "2026-01-01 10:00:00 UTC", "visits": ["new"]},
-                    {"started": "2026-01-01 11:00:00 UTC", "visits": ["new"]}
-                ]
-            }
-        });
-        std::fs::write(
-            root.join("labels.json"),
-            serde_json::to_vec(&labels).unwrap(),
-        )
-        .unwrap();
-        let mut store = crate::Store::open(root.clone(), None).unwrap();
-        store.book.points = rt.state.book.points.clone();
-        rt.state.book = store.book.clone();
+        assert!(rt.find("practice").is_none() && rt.find("replays").is_none());
+        assert!(format!("{:?}", rt.accessibility_tree()).contains("Remove bookmark"));
+        click(&mut rt, "bookmark");
+        assert!(matches!(rx.try_recv(),Ok(Job::Bookmark(id,false)) if id=="new"));
         drop(store);
         std::fs::remove_dir_all(root).unwrap();
-        rt.frame(0.);
-        click(&mut rt, "replays");
-        assert!(rt.find("start-prior-1").is_some());
-        assert!(rt.find("previous-prior-1").is_none());
-        assert!(rt.overflow_warnings().is_empty());
-        // Jumping to the archived starting checkpoint switches tabs and selects it.
-        click(&mut rt, "root-prior");
-        assert!(rt.state.cleared);
-        assert_eq!(rt.state.selected, "prior");
-        assert!(rt.state.replay.is_none());
-    }
-    #[test]
-    fn practice_filtering_titles_menu_and_bulk_archive_protection() {
-        let mut rt = sized_fixture((840., 560.), true);
-        let root =
-            std::env::temp_dir().join(format!("campfire-ui-practice-{}", std::process::id()));
-        std::fs::create_dir(&root).unwrap();
-        let mut store = crate::Store::open(root.clone(), None).unwrap();
-        store.book = rt.state.book.clone();
-        let mut third = store.book.points[0].clone();
-        third.id = "third".into();
-        third.state["floor_num"] = json!(8);
-        store.book.points.push(third);
-        store.practice("new", true).unwrap();
-        store.organize(&["new".into()], None, Some(true)).unwrap();
-        store.practice("other", true).unwrap();
-        store
-            .edit(&["other".into()], None, Some(true), false)
-            .unwrap();
-        rt.state.book = store.book.clone();
-        drop(store);
-        std::fs::remove_dir_all(root).unwrap();
-        assert_eq!(
-            crate::checkpoint_title(
-                &rt.state.book.points[0],
-                &rt.state.book.tag(&rt.state.book.points[0])
-            ),
-            "★ Practice · Floor 10 · Room"
-        );
-        let (tx, rx) = std::sync::mpsc::channel();
-        rt.state.tx = Some(tx);
-        rt.frame(0.);
-        // Clicking Practice only toggles practice and never triggers Preview or Restore.
-        click(&mut rt, "practice");
-        assert!(matches!(rx.try_recv(), Ok(Job::Practice(id, false)) if id == "new"));
-        assert!(rx.try_recv().is_err());
-        rt.state.busy = false;
-        // Bulk archive omits practice checkpoint "new" and warns that practice stays in History.
-        click(&mut rt, "clear-visible");
-        let pending = rt.state.pending.as_ref().unwrap();
-        assert!(!pending.delete);
-        assert_eq!(pending.ids, ["prior", "third"]);
-        assert!(pending.question.contains("Practice checkpoints"));
-        click(&mut rt, "cancel");
-        // Single archive button still targets the practice checkpoint explicitly.
-        click(&mut rt, "clear");
-        assert!(matches!(rx.try_recv(), Ok(Job::Archive(ids, false)) if ids == ["new"]));
-        rt.state.busy = false;
-        // is:practice finds archived practice checkpoints in Archived tab too.
-        click(&mut rt, "bin");
-        rt.state.query = rune::TextEdit::new("is:practice");
-        assert_eq!(rt.state.history().selected.unwrap().id, "other");
-        // File -> Show Practice resets tab, filter, comparison, and panels to History is:practice.
-        rt.state.filter = Some(Hero::Defect);
-        rt.state.start_comparison("other");
-        rt.state.show_practice();
-        assert!(!rt.state.cleared);
-        assert!(rt.state.filter.is_none());
-        assert!(rt.state.baseline.is_none());
-        assert_eq!(rt.state.query.text, "is:practice");
-        assert_eq!(rt.state.history().selected.unwrap().id, "new");
-        assert!(rx.try_recv().is_err());
     }
     #[test]
     fn health_browser_is_read_only_until_review() {
@@ -1489,13 +1355,6 @@ mod tests {
                     false
                 ),
                 (
-                    "show-practice",
-                    "Show Practice",
-                    rune::MenuLocation::Named("File".into()),
-                    true,
-                    false
-                ),
-                (
                     "capture-recovery",
                     "Capture & Recovery",
                     rune::MenuLocation::Named("File".into()),
@@ -1504,7 +1363,7 @@ mod tests {
                 ),
             ]
         );
-        let capture = &menu[2];
+        let capture = &menu[1];
 
         let about = crate::about_menu_item();
         assert_eq!(about.item_id(), "about-campfire");
@@ -1601,7 +1460,8 @@ mod tests {
             let (compare_rect, _) = rt.presented("start-compare").unwrap();
             let (archive_rect, _) = rt.presented("clear").unwrap();
             let (restore_rect, _) = rt.presented("restore").unwrap();
-            assert!(folder_rect[0] < compare_rect[0]);
+            let (timeline, _) = rt.presented("open-run").unwrap();
+            assert!(folder_rect[0] < timeline[0] && timeline[0] < compare_rect[0]);
             assert!(compare_rect[0] < archive_rect[0]);
             assert!(archive_rect[0] < restore_rect[0]);
             assert_eq!(folder_rect[1], compare_rect[1]);
@@ -1625,7 +1485,7 @@ mod tests {
             assert!(button_fill(folder_rect).is_none_or(|fill| fill[3] == 0.));
 
             let tree = format!("{:?}", rt.accessibility_tree());
-            assert!(tree.contains("Archive checkpoint"));
+            assert!(tree.contains("Archive") && !tree.contains("Archive checkpoint"));
             assert!(tree.contains("Compare"));
             assert!(tree.contains("Load checkpoint"));
 
@@ -1848,7 +1708,7 @@ mod tests {
             let [end, _, ew, eh] = rt.presented("grid-Tantrum+-0").unwrap().0;
             assert_eq!((w, h), (ew, eh));
             assert!(((end - first) / (w + 10.) - ((end - first) / (w + 10.)).round()).abs() < 0.01);
-            for warning in rt.overflow_warnings() {
+            if let Some(warning) = rt.overflow_warnings().into_iter().next() {
                 panic!("{size:?} {}", warning.message)
             }
             click(&mut rt, "deck-list");

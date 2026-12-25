@@ -12,53 +12,22 @@ pub struct Page {
     sharing: bool,
 }
 
-pub fn actions(s: &State, t: &Style, p: &Point) -> El {
+pub fn action(t: &Style, p: &Point) -> El {
     let id = p.id.clone();
-    let bookmark = id.clone();
-    let practice = id.clone();
-    let replay = id.clone();
-    let training = s.book.is_practice(p);
-    let marked = s.book.is_bookmarked(p);
-    row()
-        .w_full()
-        .gap(6.)
-        .flex_wrap()
-        .child(
-            t.button("open-run", "Run timeline", Button::Secondary, move |s| {
-                if let Some(p) = s.book.points.iter().find(|p| p.id == id) {
-                    let mut name = TextEdit::new(s.book.collection(p));
-                    name.set_max_len(Some(40));
-                    s.select(&id);
-                    s.journey = Some(Page {
-                        id: id.clone(),
-                        record: None,
-                        name,
-                        editing: false,
-                        sharing: false,
-                    });
-                }
-            }),
-        )
-        .child(t.button("replays", "Replays", Button::Secondary, move |s| {
-            s.select(&replay);
-            s.replay = Some(replay.clone());
-        }))
-        .child(t.button(
-            "practice",
-            if training { "In practice" } else { "Practice" },
-            if training {
-                Button::Secondary
-            } else {
-                Button::Quiet
-            },
-            move |s| s.send(Job::Practice(practice.clone(), !training)),
-        ))
-        .child(t.button(
-            "bookmark",
-            if marked { "★ Bookmarked" } else { "Bookmark" },
-            Button::Quiet,
-            move |s| s.send(Job::Bookmark(bookmark.clone(), !marked)),
-        ))
+    t.button("open-run", "Timeline", Button::Secondary, move |s| {
+        if let Some(p) = s.book.points.iter().find(|p| p.id == id) {
+            let mut name = TextEdit::new(s.book.collection(p));
+            name.set_max_len(Some(40));
+            s.select(&id);
+            s.journey = Some(Page {
+                id: id.clone(),
+                record: None,
+                name,
+                editing: false,
+                sharing: false,
+            });
+        }
+    })
 }
 
 pub fn jump(s: &mut State, id: &str) {
@@ -340,12 +309,16 @@ pub fn view(s: &State, t: &Style, page: &Page, width: f32) -> El {
         let revisit = number(p).is_some_and(|n| !seen.insert(n))
             && i > 0
             && number(points[i - 1]) != number(p);
-        let mut title = crate::checkpoint_title(p, &tag);
+        let mut title = floor(p);
         if revisit {
             title.push_str(" · Revisit");
         }
         if tag.cleared {
             title.push_str(" · Archived");
+        }
+        let mut heading = row().w_full().gap(5.).center_y();
+        if s.book.is_bookmarked(p) {
+            heading = heading.child(crate::ribbon(t, true, 17.));
         }
         let mut item = col()
             .key(format!("visit-{id}"))
@@ -358,7 +331,7 @@ pub fn view(s: &State, t: &Style, page: &Page, width: f32) -> El {
             .radius(7.)
             .fill(if id == page.id { t.control } else { t.tile })
             .hover(t.control)
-            .child(line(title, 15., 650., t.ink).w_full().wrap())
+            .child(heading.child(line(title, 15., 650., t.ink).shrink().wrap()))
             .child(
                 t.sub(format!(
                     "{} · {} HP · {} gold · {}",

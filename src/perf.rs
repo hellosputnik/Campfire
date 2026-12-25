@@ -294,7 +294,7 @@ fn bench_desktop_size(count: usize, run_broad_frame: bool) {
     };
 
     // Representative history() queries
-    let cases: [(&str, bool, Option<Hero>, &str); 14] = [
+    let cases: [(&str, bool, Option<Hero>, &str); 12] = [
         ("default(empty)", false, None, ""),
         ("archived(empty)", true, None, ""),
         ("broad:strike", false, None, "strike"),
@@ -305,8 +305,6 @@ fn bench_desktop_size(count: usize, run_broad_frame: bool) {
         ("narrow:note", false, None, "boss prep 6 floor"),
         ("miss", false, None, "zzzznomatch"),
         ("tag:is:bookmark", false, None, "is:bookmark"),
-        ("tag:is:practice", false, None, "is:practice"),
-        ("tag:is:replay", false, None, "is:replay"),
         ("hero:watcher+strike", false, Some(Hero::Watcher), "strike"),
         ("change:hp:-7", false, None, "hp:-7"),
     ];

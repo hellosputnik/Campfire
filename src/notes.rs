@@ -23,7 +23,7 @@ pub fn with_menu(item: El, id: String, empty: bool, can_compare: bool) -> El {
                 Some("compare") => {
                     if let Some(from) = s.previous(&id).map(|p| p.id.clone()) {
                         s.start_comparison(&from);
-                        s.select(&id);
+                        s.choose_endpoint(&id);
                     }
                 }
                 _ => {}
@@ -36,6 +36,7 @@ pub fn begin(s: &mut State, id: &str, tx: &mut Tx) {
     if let Some(p) = s.book.points.iter().find(|p| p.id == id) {
         let mut draft = TextEdit::new(s.book.label(p));
         draft.set_max_len(Some(100));
+        s.end_comparison();
         s.select(id);
         s.note = Some(draft);
         tx.focus("note-text", false);

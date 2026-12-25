@@ -470,7 +470,6 @@ pub fn overlay(root: El, s: &State, t: &Style) -> El {
         && s.health.is_none()
         && s.plan.is_none()
         && s.journey.is_none()
-        && s.replay.is_none()
         && s.note.is_none()
         && let Some((key, item)) = s.hover.as_ref().or(s.focus_preview.as_ref())
         && s.art.has_target(key)
@@ -736,7 +735,7 @@ mod interaction {
         rt.update(|s, _| s.focus_preview = Some(preview));
         rt.frame(0.1);
         assert!(rt.find("item-preview").is_some());
-        rt.update(|s, tx| assert!(crate::file_menu_items()[2].invoke(s, tx)));
+        rt.update(|s, tx| assert!(crate::file_menu_items()[1].invoke(s, tx)));
         assert!(matches!(receiver.try_recv(), Ok(crate::Job::Health)));
         assert!(rt.state.focus_preview.is_none());
         rt.frame(0.1);
