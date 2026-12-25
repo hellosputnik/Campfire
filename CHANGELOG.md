@@ -1,5 +1,12 @@
 # Campfire Changelog
 
+## 0.2.1
+
+- Preserve unknown per-tag JSON metadata in `labels.json` across note, archive, recover, collection and bookmark edits, including on unrelated entries and when removing the last known field.
+- Prune edited tags back to empty only when no known or unknown fields remain, keeping malformed known fields read-only.
+- Add synthetic historical fixtures, cross-version upgrade/rollback regression tests and release validation checks in CI.
+- Document archive compatibility policy, supported 0.2.1 rollback scope and the unsupported 0.2.0 downgrade warning.
+
 ## 0.2.0
 
 - Navigate recorded runs in capture order. See coverage, gaps, repeated floors, and HP and gold trends.

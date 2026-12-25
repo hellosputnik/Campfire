@@ -72,7 +72,13 @@ The **Before restore** list includes original autosaves and backups. Campfire ch
 
 **Delete X checkpoints** in Archived permanently removes matching checkpoints in expanded runs and their notes after confirmation. There’s no Undo. Game saves and recovery copies stay intact. Campfire remembers deleted IDs so unchanged autosaves don’t reappear. Explicitly importing another copy can bring a checkpoint back.
 
-**Open Campfire folder** opens the local data directory. It contains `Checkpoints`, `labels.json` for notes and archive state, and any recovery copies in `Before restore`. Timestamps are UTC. Campfire doesn’t sync this folder across devices.
+**Open Campfire folder** opens the local data directory. It contains `Checkpoints`, `labels.json` for notes, archive state, collections and bookmarks, and any recovery copies in `Before restore`. Timestamps are UTC. Campfire doesn’t sync this folder across devices.
+
+### Archive Compatibility Policy
+
+- **Scope** — Campfire upgrades `Checkpoints` and `labels.json` in place. Starting with **0.2.1**, Campfire preserves unknown per-tag JSON metadata fields in `labels.json` across note, archive, recover, collection and bookmark edits, including on unrelated entries and when removing the last known field. Campfire does not display or interpret fields from newer versions, does not create automatic metadata backups or extra persistent files for `labels.json`, and still removes a checkpoint’s metadata when you permanently delete it from Archived. Existing game restore safeguards in `Before restore` remain unchanged. Malformed known fields or unreadable JSON put the archive into read-only mode without modifying `labels.json`.
+- **Supported upgrades and rollback** — Upgrades from `0.2.0` to `0.2.1` and upcoming `0.3.x` builds are supported. **Campfire 0.2.1** is the minimum supported rollback target for an archive opened in `0.3.0-rc.1` or newer. Copy your Campfire folder manually before testing prereleases or switching versions.
+- **Unsupported 0.2.0 downgrade** — Do not downgrade to **Campfire 0.2.0** (or **0.1.0**) after using a newer release. Writing any note, archive, collection or bookmark edit in `0.2.0` rewrites `labels.json` and permanently drops newer fields such as practice marks and replay history.
 
 ## Comparing Checkpoints
 
@@ -185,7 +191,7 @@ After dependency changes, run `cargo fetch --locked` and `python3 scripts/notice
 
 For a Windows smoke test, use a spare profile with Steam on C: and the game on D:. Start with no saved folder or game path override. Verify automatic discovery, capture two floors, then quit the game and wait for Steam Cloud. Load the earlier checkpoint and check for a recovery copy in `Before restore`. Relaunch the game and confirm **Continue** opens the expected floor with the recorded HP.
 
-Run **Build Campfire** manually in GitHub Actions for development builds. To prepare a release, match the version in `Cargo.toml` and the Mac bundle to a tag such as `v0.1.0`. Add release notes in `.github/releases/v0.1.0.md` and push the tag. **Release Campfire** builds both platforms and attaches the ZIPs and `SHA256SUMS` to a draft. Review the draft and test the downloads before publishing.
+Run **Build Campfire** manually in GitHub Actions for development builds. To prepare a release, match the version in `Cargo.toml`, `core/Cargo.toml` and their lockfiles to a tag such as `v0.2.1` or a prerelease tag such as `v0.3.0-rc.1`. In `build-mac.command`, set `CFBundleShortVersionString` to the numeric `X.Y.Z` base version and increment the numeric `CFBundleVersion`. Add release notes in `.github/releases/<tag>.md` and push the tag. **Release Campfire** validates versions and notes, runs core, cross-version and desktop tests on both platforms, verifies the macOS bundle plist, and attaches the ZIPs and `SHA256SUMS` to a draft. Prerelease tags are drafted with `--prerelease --latest=false` so they never replace the latest stable release. Review the draft and test the downloads before publishing.
 
 ## Acknowledgments
 
