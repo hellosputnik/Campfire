@@ -6,6 +6,7 @@ mod filters;
 mod graph;
 mod hero;
 mod history;
+mod journey;
 mod names;
 mod notes;
 mod preview;
@@ -25,6 +26,8 @@ use std::{
 };
 #[derive(Clone)]
 enum Job {
+    Collect(Vec<String>, String),
+    Bookmark(String, bool),
     Note(String, String),
     Archive(Vec<String>, bool),
     Delete(Vec<String>),
@@ -35,6 +38,14 @@ enum Job {
 impl Job {
     fn apply(self, s: &mut Store) -> anyhow::Result<String> {
         Ok(match self {
+            Self::Collect(ids, name) => {
+                s.organize(&ids, Some(&name), None)?;
+                format!("Updated {}", checkpoint_count(ids.len()))
+            }
+            Self::Bookmark(id, on) => {
+                s.organize(&[id], None, Some(on))?;
+                if on { "Bookmarked" } else { "Bookmark removed" }.into()
+            }
             Self::Note(id, note) => {
                 s.edit(&[id], Some(&note), None, false)?;
                 if note.is_empty() {
@@ -101,6 +112,7 @@ fn checkpoint_count(n: usize) -> String {
 }
 
 struct State {
+    journey: Option<journey::Page>,
     deck: deck::Preference,
     book: Book,
     names: names::Names,
@@ -133,6 +145,7 @@ struct State {
 impl Default for State {
     fn default() -> Self {
         Self {
+            journey: None,
             deck: Default::default(),
             book: Book::default(),
             names: names::Names::default(),
@@ -179,6 +192,7 @@ impl State {
         }
     }
     fn select(&mut self, id: &str) {
+        self.journey = None;
         self.hover = None;
         self.focus_preview = None;
         self.note = None;
@@ -508,10 +522,19 @@ impl Style {
                             .w_full()
                             .gap(4.)
                             .child(
-                                line(floor(p), 13., 650., fg)
-                                    .grow(1.)
-                                    .shrink()
-                                    .truncate_fade(),
+                                line(
+                                    if s.book.tag(p).bookmarked {
+                                        format!("★ {}", floor(p))
+                                    } else {
+                                        floor(p)
+                                    },
+                                    13.,
+                                    650.,
+                                    fg,
+                                )
+                                .grow(1.)
+                                .shrink()
+                                .truncate_fade(),
                             )
                             .child(line(
                                 if pinned {
@@ -623,12 +646,17 @@ impl Style {
                     })
                     .child(list),
             );
-        if s.baseline.is_some() {
+        if s.baseline.is_some() || s.journey.is_some() {
             return left;
         }
         let ids: Vec<_> = visible
             .iter()
-            .filter(|p| s.cleared || s.book.tag(p).label.is_empty())
+            .filter(|p| {
+                s.cleared || {
+                    let tag = s.book.tag(p);
+                    tag.label.is_empty() && !tag.bookmarked
+                }
+            })
             .map(|p| p.id.clone())
             .collect();
         if !ids.is_empty() && (s.cleared || ids.len() > 1) {
@@ -657,7 +685,8 @@ impl Style {
                     "These {count} will move to Archived. You can return them to History at any time. Your game saves won’t change."
                 );
                 if ids.len() < visible.len() {
-                    question.push_str(" Checkpoints with notes will stay in History.");
+                    question
+                        .push_str(" Bookmarks and checkpoints with notes will stay in History.");
                 }
                 (
                     "clear-visible",
@@ -863,6 +892,7 @@ impl Style {
             .padding(24.)
             .gap(15.)
             .child(header)
+            .child(journey::actions(s, self, p))
             .child(self.divider())
             .child(
                 deck_header
@@ -956,7 +986,20 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         )
         .child(el().grow(1.));
     let panel = col().grow(1.).w(0.).h_full().center().padding(32.).gap(14.);
-    let detail = if let Some(pending) = &s.pending {
+    let detail = if let Some(page) = &s.journey {
+        footer = footer.child(t.button(
+            "close-run",
+            "Back to checkpoint",
+            Button::Secondary,
+            |s| s.journey = None,
+        ));
+        journey::view(
+            s,
+            &t,
+            page,
+            cx.window_size().0 - SIDEBAR_WIDTH - DIVIDER_WIDTH,
+        )
+    } else if let Some(pending) = &s.pending {
         let (title, action, kind) = if pending.delete {
             (
                 "Delete permanently?",
@@ -1272,6 +1315,7 @@ fn main() {
                     Ok(job) => {
                         let archived = matches!(job, Job::Archive(..));
                         let locating = matches!(job, Job::Locate(_));
+                        let collecting = matches!(job, Job::Collect(..));
                         let submitted = match &job {
                             Job::Note(id, text) => Some((id.clone(), text.clone())),
                             _ => None,
@@ -1294,6 +1338,11 @@ fn main() {
                                 Vec::new()
                             };
                             s.book = book;
+                            if collecting && result.is_ok() {
+                                if let Some(page) = s.journey.take() {
+                                    journey::jump(s, &page.id);
+                                }
+                            }
                             if let Some((id, text)) = submitted {
                                 notes::complete(s, &id, &text, &result);
                             }

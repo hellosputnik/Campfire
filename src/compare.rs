@@ -381,7 +381,7 @@ fn section(s: &State, t: &Style, a: &Point, b: &Point, deck: bool) -> El {
         return section.child(t.sub("No changes"));
     }
     for (i, c) in diff.iter().enumerate() {
-        let (label, ink) = if crate::history::Run::of(a) != crate::history::Run::of(b) {
+        let (label, ink) = if crate::history::Run::of(s, a) != crate::history::Run::of(s, b) {
             match (&c.before, &c.after) {
                 (None, _) => ("Extra in To", t.secondary),
                 (_, None) => ("Extra in From", t.secondary),

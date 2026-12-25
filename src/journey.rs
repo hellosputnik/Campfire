@@ -1,0 +1,234 @@
+use crate::{
+    Button, El, Job, Point, ScrollSpec, State, Style, TextEdit, col, floor, hero, history::Run,
+    line, row, stage, text_input, type_,
+};
+use std::collections::BTreeSet;
+
+pub struct Page {
+    pub id: String,
+    name: TextEdit,
+    editing: bool,
+}
+
+pub fn actions(s: &State, t: &Style, p: &Point) -> El {
+    let id = p.id.clone();
+    let bookmark = id.clone();
+    let marked = s.book.tag(p).bookmarked;
+    row()
+        .w_full()
+        .gap(6.)
+        .flex_wrap()
+        .child(
+            t.button("open-run", "Run timeline", Button::Secondary, move |s| {
+                if let Some(p) = s.book.points.iter().find(|p| p.id == id) {
+                    let mut name = TextEdit::new(s.book.collection(p));
+                    name.set_max_len(Some(40));
+                    s.select(&id);
+                    s.journey = Some(Page {
+                        id: id.clone(),
+                        name,
+                        editing: false,
+                    });
+                }
+            }),
+        )
+        .child(t.button(
+            "bookmark",
+            if marked { "★ Bookmarked" } else { "Bookmark" },
+            Button::Quiet,
+            move |s| s.send(Job::Bookmark(bookmark.clone(), !marked)),
+        ))
+}
+
+pub fn jump(s: &mut State, id: &str) {
+    if let Some(p) = s.book.points.iter().find(|p| p.id == id) {
+        s.cleared = s.book.tag(p).cleared;
+        s.expanded.insert(Run::of(s, p), true);
+        s.filter = None;
+        s.query.clear();
+        s.select(id);
+    }
+}
+
+fn number(p: &Point) -> Option<i64> {
+    p.state["floor_num"].as_i64().filter(|&n| n >= 0)
+}
+
+fn insights(points: &[&Point]) -> String {
+    let floors: BTreeSet<_> = points.iter().filter_map(|p| number(p)).collect();
+    let mut text = format!(
+        "{} captures · {} distinct floors",
+        points.len(),
+        floors.len()
+    );
+    if let (Some(&lo), Some(&hi)) = (floors.first(), floors.last()) {
+        let missing = hi as u64 - lo as u64 + 1 - floors.len() as u64;
+        text.push_str(&format!(" · {missing} missing between {lo} and {hi}"));
+    }
+    if let Some(low) = points
+        .iter()
+        .filter_map(|p| p.state["current_health"].as_i64())
+        .min()
+    {
+        text.push_str(&format!(" · Lowest HP {low}"));
+    }
+    if let Some(high) = points.iter().filter_map(|p| p.state["gold"].as_i64()).max() {
+        text.push_str(&format!(" · Peak gold {high}"));
+    }
+    text
+}
+
+fn transition(a: &Point, b: &Point) -> Option<String> {
+    let (x, y) = (number(a)?, number(b)?);
+    if y < x {
+        Some(format!("Returned from floor {x}"))
+    } else if y == x {
+        Some("Same floor".into())
+    } else if y - x > 1 {
+        Some(format!("Gap: {} intervening floors", y - x - 1))
+    } else {
+        None
+    }
+}
+
+pub fn view(s: &State, t: &Style, page: &Page, width: f32) -> El {
+    let Some(anchor) = s.book.points.iter().find(|p| p.id == page.id) else {
+        return t.sub("Checkpoint unavailable");
+    };
+    let run = Run::of(s, anchor);
+    let points: Vec<_> = s
+        .book
+        .points
+        .iter()
+        .rev()
+        .filter(|p| Run::of(s, p) == run)
+        .collect();
+    let start = points.iter().position(|p| p.id == anchor.id).unwrap();
+    let title = if run.4.is_empty() {
+        "Run timeline"
+    } else {
+        &run.4
+    };
+    let settings = format!(
+        "{} · {} · A{}",
+        hero(anchor),
+        anchor.seed(),
+        anchor.state["ascension_level"].as_i64().unwrap_or(0)
+    );
+    let mut body=col().w_full().padding(20.).gap(10.)
+        .child(line(title,22.,700.,t.ink).w_full().wrap_anywhere())
+        .child(t.sub(settings).w_full().wrap())
+        .child(line(insights(&points),14.,600.,t.gold).w_full().wrap())
+        .child(t.sub("Observed in capture order, including Archived. A run can start earlier or end later.").w_full().wrap());
+    body = body.child(t.button(
+        "organize",
+        if page.editing {
+            "Close organizer"
+        } else {
+            "Organize…"
+        },
+        Button::Secondary,
+        |s| {
+            if let Some(page) = &mut s.journey {
+                page.editing = !page.editing
+            }
+        },
+    ));
+    if !page.editing && points.len() > 1 {
+        body = body.child(crate::graph::graph(s, t, &points, width - 40.));
+    }
+    if page.editing {
+        let mut controls = row().w_full().gap(4.).flex_wrap();
+        for (key, label, targets) in [
+            ("assign-one", "This checkpoint", &points[start..=start]),
+            ("assign-newer", "From here onward", &points[start..]),
+            ("assign-all", "Whole group", &points[..]),
+        ] {
+            let ids: Vec<_> = targets.iter().map(|p| p.id.clone()).collect();
+            let caption = format!("{label} ({})", ids.len());
+            controls = controls.child(t.button(key, &caption, Button::Secondary, move |s| {
+                if let Some(page) = &s.journey {
+                    s.send(Job::Collect(ids.clone(), page.name.text.clone()));
+                }
+            }));
+        }
+        let input = text_input(&page.name, type_::BODY)
+            .key("collection-name")
+            .label("Run collection")
+            .placeholder("Collection name", t.secondary)
+            .color(t.ink)
+            .w_full()
+            .h(30.)
+            .px(8.)
+            .radius(6.)
+            .fill(t.field)
+            .on_edit(|s: &mut State| &mut s.journey.as_mut().unwrap().name);
+        body=body.child(t.divider())
+        .child(line(format!("Organize from {}",floor(anchor)),15.,650.,t.ink).w_full().wrap())
+        .child(t.sub("Enter a new collection to split this run, or reuse a name to merge matching attempts. Leave blank for automatic grouping. Choose which captures to move:").w_full().wrap())
+        .child(input)
+        .child(controls).child(t.divider());
+    }
+    let mut seen = BTreeSet::new();
+    for (i, p) in points.iter().enumerate() {
+        if i > 0
+            && let Some(change) = transition(points[i - 1], p)
+        {
+            body = body.child(t.sub(change));
+        }
+        let id = p.id.clone();
+        let tag = s.book.tag(p);
+        let revisit = number(p).is_some_and(|n| !seen.insert(n))
+            && i > 0
+            && number(points[i - 1]) != number(p);
+        let mut title = floor(p);
+        if tag.bookmarked {
+            title.insert_str(0, "★ ");
+        }
+        if revisit {
+            title.push_str(" · Revisit");
+        }
+        if tag.cleared {
+            title.push_str(" · Archived");
+        }
+        let mut item = col()
+            .key(format!("visit-{id}"))
+            .role("button")
+            .focusable(true)
+            .label(&title)
+            .w_full()
+            .padding(10.)
+            .gap(4.)
+            .radius(7.)
+            .fill(if id == page.id { t.control } else { t.tile })
+            .hover(t.control)
+            .child(line(title, 15., 650., t.ink).w_full().wrap())
+            .child(
+                t.sub(format!(
+                    "{} · {} HP · {} gold · {}",
+                    stage(p),
+                    p.state["current_health"],
+                    p.state["gold"],
+                    p.when()
+                ))
+                .w_full()
+                .wrap(),
+            );
+        if !tag.label.is_empty() {
+            item = item.child(line(tag.label, 13., 500., t.gold).w_full().wrap_anywhere());
+        }
+        body = body.child(item.on_press(move |s: &mut State, tx: &mut rune::Tx| {
+            jump(s, &id);
+            tx.scroll_into_view(id.clone());
+        }));
+    }
+    col()
+        .key(format!("run-page-{}", page.id))
+        .grow(1.)
+        .w(0.)
+        .h_full()
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
+        .child(body)
+}

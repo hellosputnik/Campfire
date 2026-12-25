@@ -167,6 +167,10 @@ impl Point {
 pub struct Tag {
     pub label: String,
     pub cleared: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub collection: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub bookmarked: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     deleted: bool,
 }
@@ -176,6 +180,9 @@ pub struct Book {
     tags: BTreeMap<String, Tag>,
 }
 impl Book {
+    pub fn collection(&self, p: &Point) -> &str {
+        self.tags.get(&p.id).map_or("", |t| &t.collection)
+    }
     pub fn tag(&self, p: &Point) -> Tag {
         self.tags.get(&p.id).cloned().unwrap_or_default()
     }
@@ -404,7 +411,7 @@ impl Store {
                 "Unknown checkpoint"
             );
             let t = tags.entry(id.clone()).or_default();
-            if protect && !t.label.is_empty() {
+            if protect && (!t.label.is_empty() || t.bookmarked) {
                 continue;
             }
             if let Some(l) = label {
@@ -421,6 +428,30 @@ impl Store {
         }
         self.save_tags(tags)?;
         Ok(n)
+    }
+    pub fn organize(
+        &mut self,
+        ids: &[String],
+        collection: Option<&str>,
+        bookmark: Option<bool>,
+    ) -> Result<()> {
+        let known: HashSet<_> = self.book.points.iter().map(|p| &p.id).collect();
+        let mut tags = self.book.tags.clone();
+        for id in ids {
+            ensure!(known.contains(id), "Unknown checkpoint");
+            let tag = tags.entry(id.clone()).or_default();
+            if let Some(name) = collection {
+                ensure!(
+                    name.chars().count() <= 40 && !name.chars().any(char::is_control),
+                    "Use up to 40 characters on one line"
+                );
+                tag.collection = name.trim().into();
+            }
+            if let Some(value) = bookmark {
+                tag.bookmarked = value;
+            }
+        }
+        self.save_tags(tags)
     }
     fn save_tags(&mut self, tags: BTreeMap<String, Tag>) -> Result<()> {
         self.writable()?;
@@ -831,6 +862,32 @@ mod tests {
             date: 123.,
             state: serde_json::json!({"floor_num":42,"seed":-56,"cards":[{"id":"Footwork","upgrades":1}]}),
         }
+    }
+    #[test]
+    fn legacy_tags_and_collections_survive_restart() -> Result<()> {
+        let t = temp();
+        let p = fixture(b"saved");
+        let store = Store::open(t.0.clone(), None)?;
+        store.persist(&p, b"saved")?;
+        drop(store);
+        fs::write(
+            t.0.join("labels.json"),
+            serde_json::to_vec(&serde_json::json!({
+                (p.id.clone()): {"label":"","cleared":false}
+            }))?,
+        )?;
+        let mut store = Store::open(t.0.clone(), None)?;
+        let ids = std::slice::from_ref(&p.id);
+        store.organize(ids, Some(" Attempt 2 "), Some(true))?;
+        assert_eq!(store.edit(ids, None, Some(true), true)?, 0);
+        drop(store);
+        let mut store = Store::open(t.0.clone(), None)?;
+        assert!(store.book.tag(&p).bookmarked);
+        assert_eq!(store.book.collection(&p), "Attempt 2");
+        store.organize(ids, Some(""), None)?;
+        assert_eq!(store.book.collection(&p), "");
+        assert!(store.book.tag(&p).bookmarked);
+        Ok(())
     }
     #[test]
     fn mixed_archive_and_damaged_labels() -> Result<()> {

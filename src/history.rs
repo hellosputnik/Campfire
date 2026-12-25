@@ -4,15 +4,16 @@ use std::collections::HashMap;
 
 // No persistent run UUID is present in vanilla autosaves.
 #[derive(Clone, PartialEq, Eq, Hash)]
-pub struct Run(String, i64, i64, i64);
+pub struct Run(String, i64, i64, i64, pub String);
 impl Run {
-    pub(crate) fn of(p: &Point) -> Self {
+    pub(crate) fn of(s: &State, p: &Point) -> Self {
         let n = |k: &str| p.state[k].as_i64().unwrap_or_default();
         Self(
             p.name.clone(),
             n("seed"),
             n("ascension_level"),
             n("daily_date"),
+            s.book.collection(p).into(),
         )
     }
 }
@@ -43,16 +44,18 @@ impl State {
             .points
             .iter()
             .find(|p| p.id == self.selected)
-            .map(Run::of);
+            .map(|p| Run::of(self, p));
         for p in &self.book.points {
             // Older captures still count as comparison targets when hidden by a filter.
-            let run = Run::of(p);
+            let run = Run::of(self, p);
             oldest.insert(run.clone(), p.id.as_str());
             if self
                 .filter
                 .is_some_and(|h| Hero::parse(&p.name).map(|v| v.0) != Some(h))
                 || self.book.tag(p).cleared != self.cleared
                 || !(q.is_empty()
+                    || (q == "is:bookmark" && self.book.tag(p).bookmarked)
+                    || run.4.to_lowercase().contains(&q)
                     || self.book.matches(p, &q, self.cleared)
                     || self.names.matches(p, &q))
             {
@@ -99,8 +102,8 @@ impl State {
     }
     pub fn previous(&self, id: &str) -> Option<&Point> {
         let mut points = self.book.points.iter();
-        let run = Run::of(points.find(|p| p.id == id)?);
-        points.find(|p| Run::of(p) == run)
+        let run = Run::of(self, points.find(|p| p.id == id)?);
+        points.find(|p| Run::of(self, p) == run)
     }
 }
 
@@ -109,7 +112,11 @@ impl Style {
         let p = group.points[0];
         let run = group.run.clone();
         let open = group.open;
-        let title = format!("{}  ·  {}  ·  A{}", hero(p), p.seed(), run.2);
+        let title = if run.4.is_empty() {
+            format!("{}  ·  {}  ·  A{}", hero(p), p.seed(), run.2)
+        } else {
+            format!("{}  ·  {}  ·  {}", run.4, hero(p), p.seed())
+        };
         let mut header = row()
             .key(format!("run-{}", p.id))
             .w_full()
@@ -146,7 +153,7 @@ impl Style {
                         && s.book
                             .points
                             .iter()
-                            .any(|p| p.id == s.selected && Run::of(p) == run)
+                            .any(|p| p.id == s.selected && Run::of(s, p) == run)
                     {
                         s.select("");
                     }
@@ -162,6 +169,8 @@ pub fn key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
         return false;
     }
     match e.key {
+        Key::Escape if s.journey.is_some() => s.journey = None,
+        _ if s.journey.is_some() => return false,
         Key::Escape if s.pending.is_some() => s.pending = None,
         _ if s.pending.is_some() => return false,
         Key::Command('f') => tx.focus("search", true),
@@ -438,6 +447,28 @@ mod tests {
         }
     }
 
+    #[test]
+    fn curate_and_visit_run() {
+        let mut rt = sized_fixture((840., 560.), false);
+        let (tx, rx) = std::sync::mpsc::channel();
+        rt.state.tx = Some(tx);
+        rt.frame(0.);
+        click(&mut rt, "open-run");
+        assert!(rt.find("visit-prior").is_some());
+        assert!(rt.find("visit-other").is_none());
+        assert!(rt.overflow_warnings().is_empty());
+        click(&mut rt, "organize");
+        click(&mut rt, "collection-name");
+        press(&mut rt, Key::Text("Second try".into()));
+        click(&mut rt, "assign-newer");
+        assert!(matches!(rx.try_recv(),Ok(Job::Collect(ids,n)) if ids==["new"] && n=="Second try"));
+        rt.state.busy = false;
+        click(&mut rt, "organize");
+        click(&mut rt, "visit-prior");
+        assert_eq!(rt.state.selected, "prior");
+        click(&mut rt, "bookmark");
+        assert!(matches!(rx.try_recv(),Ok(Job::Bookmark(id,true)) if id=="prior"));
+    }
     #[test]
     fn groups_shortcuts_and_comparison() {
         let mut rt = fixture();

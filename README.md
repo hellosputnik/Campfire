@@ -29,6 +29,10 @@ The Windows executable is unsigned. The Mac app is ad hoc signed and has not bee
 
 **Run history** groups checkpoints by character, profile, seed, ascension, and daily challenge date. The newest run opens by default. Search expands matching runs. Repeated attempts with identical settings can appear together.
 
+Open **Run timeline** on a checkpoint for the entire recorded group, including archived and filtered captures. Select a visit to return to that checkpoint. The graph follows capture time. Coverage counts distinct floor numbers between the lowest and highest observed floors; gaps, returns, and same-floor saves are marked. A continuous range alone cannot prove a complete run. Campfire cannot recreate saves from before it started.
+
+To split attempts, open the timeline from the first checkpoint of the later attempt, click **Organize…**, enter a collection name, and choose **From here onward**. You can also move one checkpoint or the whole group. Reuse a name to merge captures with the same run settings. Leave the name blank to return captures to automatic grouping. Only existing captures move; new captures join the automatic group. Search by collection name or use `is:bookmark` to find starred checkpoints.
+
 - **Notes** are searchable and limited to 100 characters. Right-click a checkpoint to add or edit one. Clear the text and choose **Remove note** to delete it.
 
 | Action | macOS | Windows |
@@ -52,7 +56,7 @@ If Campfire can’t verify that the game is closed, it stops the restore. Other 
 
 ### Archive and Delete Checkpoints
 
-**Archive checkpoint** moves an entry to **Archived**. Click **Undo** within five seconds or use **Return to history** later. Bulk archiving skips collapsed runs and checkpoints with notes. Archived files still take up disk space.
+**Archive checkpoint** moves an entry to **Archived**. Click **Undo** within five seconds or use **Return to history** later. Bulk archiving skips collapsed runs, bookmarks and checkpoints with notes. Archived files still take up disk space.
 
 **Delete X checkpoints** in Archived permanently removes matching checkpoints in expanded runs and their notes after confirmation. There’s no Undo. Game saves and recovery copies stay intact. Campfire remembers deleted IDs so unchanged autosaves don’t reappear. Explicitly importing another copy can bring a checkpoint back.
 

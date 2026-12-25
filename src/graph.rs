@@ -2,8 +2,8 @@ use crate::{Button, El, Point, State, Style, col, el, hero, line, row};
 use rune::Align;
 
 pub fn series<'a>(s: &'a State, a: &Point, b: &Point) -> Vec<&'a Point> {
-    let run = crate::history::Run::of(a);
-    if run != crate::history::Run::of(b) {
+    let run = crate::history::Run::of(s, a);
+    if run != crate::history::Run::of(s, b) {
         return vec![];
     }
     let points = &s.book.points;
@@ -11,7 +11,7 @@ pub fn series<'a>(s: &'a State, a: &Point, b: &Point) -> Vec<&'a Point> {
     let (i, j) = (index(a), index(b));
     let mut result: Vec<_> = points[i.min(j)..=i.max(j)]
         .iter()
-        .filter(|p| crate::history::Run::of(p) == run)
+        .filter(|p| crate::history::Run::of(s, p) == run)
         .collect();
     if i > j {
         result.reverse()
