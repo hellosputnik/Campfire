@@ -655,6 +655,13 @@ impl Style {
 }
 
 pub fn key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
+    if s.about {
+        if e.key == Key::Escape {
+            s.about = false;
+            return true;
+        }
+        return false;
+    }
     if s.note.is_some() {
         return false;
     }
@@ -1484,13 +1491,19 @@ mod tests {
         );
         let capture = &menu[2];
 
+        let about = crate::about_menu_item();
+        assert_eq!(about.item_id(), "about-campfire");
+        assert_eq!(about.title(), "About Campfire");
+        assert!(about.is_enabled());
+
         let size = (840., 560.);
         let app = crate::file_menu_items().into_iter().fold(
             App::new(AppSpec {
                 on_key: Some(key),
                 poll: Some(toast::poll),
                 ..AppSpec::new("Campfire", size, State::default, view)
-            }),
+            })
+            .menu_item(crate::about_menu_item()),
             App::menu_item,
         );
         let handle = app.handle();
@@ -1542,6 +1555,17 @@ mod tests {
         rt.update(|s, tx| assert!(capture.invoke(s, tx)));
         assert!(rx.try_recv().is_err());
         rt.state.health = None;
+
+        // About dialog modal guards Capture & Recovery until dismissed.
+        rt.update(|s, tx| assert!(about.invoke(s, tx)));
+        rt.frame(0.1);
+        assert!(rt.state.about);
+        assert!(rt.find("about-dialog").is_some());
+        rt.update(|s, tx| assert!(capture.invoke(s, tx)));
+        assert!(rx.try_recv().is_err());
+        rt.key(KeyEvent::from(Key::Escape));
+        rt.frame(0.1);
+        assert!(!rt.state.about);
 
         // Ready state dispatches Job::Health through the File menu route.
         rt.update(|s, tx| assert!(capture.invoke(s, tx)));

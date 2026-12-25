@@ -186,10 +186,16 @@ You’ll need the Steam version of Slay the Spire, current stable Rust with Carg
 
 | Platform | Build tools | Run from the repository root | Output |
 | --- | --- | --- | --- |
-| macOS | Xcode Command Line Tools | `bash build-mac.command` | `dist/Campfire.app` |
-| Windows | Visual Studio C++ Build Tools and Windows SDK | `build-windows.cmd` | `dist\Campfire.exe` |
+| macOS | Xcode Command Line Tools | `bash build-mac.command` | `dist/Campfire.app` (plus `dist/Campfire-<build-id>-macOS-arm64.zip` on `-dev` builds) |
+| Windows | Visual Studio C++ Build Tools and Windows SDK | `build-windows.cmd` | `dist\Campfire.exe` (plus `dist\Campfire-<build-id>-Windows-x64.zip` on `-dev` builds) |
 
 For development, run `cargo run --locked`.
+
+### Development Build Identification
+
+- **Version conventions** — Development branches keep `X.Y.Z-dev` (such as `0.3.0-dev`) in `Cargo.toml`, `core/Cargo.toml`, and their lockfiles. At build time, desktop `-dev` builds derive `X.Y.Z-dev+<short commit>` from the Campfire repository and append `.dirty` when there are staged, unstaged, or untracked non-ignored changes. Ignored build outputs do not mark a build dirty. Source exports built without a Campfire `.git` directory fall back to `X.Y.Z-dev` without inheriting a parent repository's commit. Stable (`X.Y.Z`) and release candidate (`X.Y.Z-rc.N`) builds keep their exact package version with no injected commit hash.
+- **In-app visibility** — Open **About Campfire** (`Campfire → About Campfire` on macOS, `Help → About Campfire` on Windows) to see the full build identifier and the **Development build** designation on `-dev` builds (or run `campfire --version`). On macOS and Windows, `-dev` builds also title the window `Campfire — 0.3.0-dev` while preserving any additional title context; stable and RC builds keep the standard `Campfire` window title. Development builds keep the same app name, icon, bundle identifier, and local archive folder.
+- **Local vs. CI archives** — Running `build-mac.command` or `build-windows.cmd` locally refreshes the standard `dist/Campfire.app` or `dist\Campfire.exe` and, on `-dev` builds, writes a versioned archive such as `dist/Campfire-0.3.0-dev+7337395-macOS-arm64.zip` or `dist\Campfire-0.3.0-dev+7337395-Windows-x64.zip`. In GitHub Actions, `CAMPFIRE_ARCHIVE_PATH` produces the standard `Campfire-macOS-arm64.zip` and `Campfire-Windows-x64.zip` filenames expected by CI and releases. On macOS, `Info.plist` derives the numeric `CFBundleShortVersionString` (`0.3.0`) from `Cargo.toml` and keeps the numeric `CFBundleVersion` build number separate from the human-readable build identifier.
 
 ## Development
 
@@ -210,7 +216,12 @@ After dependency changes, run `cargo fetch --locked` and `python3 scripts/notice
 
 For a Windows smoke test, use a spare profile with Steam on C: and the game on D:. Start with no saved folder or game path override. Verify automatic discovery, capture two floors, then quit the game and wait for Steam Cloud. Load the earlier checkpoint and check for a recovery copy in `Before restore`. Relaunch the game and confirm **Continue** opens the expected floor with the recorded HP.
 
-Run **Build Campfire** manually in GitHub Actions for development builds. To prepare a release, match the version in `Cargo.toml`, `core/Cargo.toml` and their lockfiles to a tag such as `v0.2.1` or a prerelease tag such as `v0.3.0-rc.1`. In `build-mac.command`, set `CFBundleShortVersionString` to the numeric `X.Y.Z` base version and increment the numeric `CFBundleVersion`. Add release notes in `.github/releases/<tag>.md` and push the tag. **Release Campfire** validates versions and notes, runs core, cross-version and desktop tests on both platforms, verifies the macOS bundle plist, and attaches the ZIPs and `SHA256SUMS` to a draft. Prerelease tags are drafted with `--prerelease --latest=false` so they never replace the latest stable release. Review the draft and test the downloads before publishing.
+Run **Build Campfire** manually in GitHub Actions for development builds. To prepare a release:
+
+1. Replace the `-dev` version in `Cargo.toml`, `core/Cargo.toml`, `Cargo.lock`, and `core/Cargo.lock` with the exact release or prerelease version (for example `0.3.0-rc.2` or `0.3.0`). Stable and RC builds omit commit hashes and the development window-title suffix automatically.
+2. Increment the numeric `BUNDLE_VERSION` in `build-mac.command`. `CFBundleShortVersionString` is derived automatically from `Cargo.toml` as the numeric `X.Y.Z` base version.
+3. Update `CHANGELOG.md` and add release notes in `.github/releases/<tag>.md`, then push the matching tag (`v0.3.0-rc.2` or `v0.3.0`). **Release Campfire** rejects `-dev` tags, validates versions and notes, runs core, cross-version, and desktop tests on both platforms, verifies the macOS bundle plist, and attaches `Campfire-Windows-x64.zip`, `Campfire-macOS-arm64.zip`, and `SHA256SUMS` to a draft. Prerelease tags are drafted with `--prerelease --latest=false` so they never replace the latest stable release.
+4. Review the draft and test the downloads before publishing. Afterward, keep the development branch on the next `X.Y.Z-dev` version in manifests and lockfiles so local builds remain identifiable as development builds.
 
 ## Acknowledgments
 

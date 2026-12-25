@@ -22,12 +22,16 @@ jobs:
           [[ "$tag" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$ ]]
           version="${tag#v}"
           base_version="${BASH_REMATCH[1]}"
+          [[ ! "$version" =~ -dev(\.|$) ]]
           desktop_version=$(sed -n 's/^version[[:space:]]*=[[:space:]]*"\([^"]*\)"$/\1/p' Cargo.toml | head -n 1)
           core_version=$(sed -n 's/^version[[:space:]]*=[[:space:]]*"\([^"]*\)"$/\1/p' core/Cargo.toml | head -n 1)
-          short_version=$(sed -n 's/.*<key>CFBundleShortVersionString<\/key><string>\([^<]*\)<\/string>.*/\1/p' build-mac.command | head -n 1)
-          bundle_version=$(sed -n 's/.*<key>CFBundleVersion<\/key><string>\([^<]*\)<\/string>.*/\1/p' build-mac.command | head -n 1)
+          bundle_info=$(bash build-mac.command --print-versions)
+          script_package_version=$(printf '%s\n' "$bundle_info" | sed -n 's/^package_version=//p')
+          short_version=$(printf '%s\n' "$bundle_info" | sed -n 's/^short_version=//p')
+          bundle_version=$(printf '%s\n' "$bundle_info" | sed -n 's/^bundle_version=//p')
           test "$desktop_version" = "$version"
           test "$core_version" = "$version"
+          test "$script_package_version" = "$version"
           test "$short_version" = "$base_version"
           [[ "$short_version" =~ ^[0-9]+(\.[0-9]+){0,2}$ ]]
           [[ "$bundle_version" =~ ^[0-9]+(\.[0-9]+){0,2}$ ]]
