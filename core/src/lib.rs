@@ -165,7 +165,9 @@ impl Point {
 }
 #[derive(Default, Clone, Serialize, Deserialize)]
 pub struct Tag {
+    #[serde(default)]
     pub label: String,
+    #[serde(default)]
     pub cleared: bool,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub collection: String,
@@ -173,6 +175,18 @@ pub struct Tag {
     pub bookmarked: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     deleted: bool,
+    #[serde(flatten)]
+    extra: BTreeMap<String, Value>,
+}
+impl Tag {
+    fn is_default(&self) -> bool {
+        self.label.is_empty()
+            && !self.cleared
+            && self.collection.is_empty()
+            && !self.bookmarked
+            && !self.deleted
+            && self.extra.is_empty()
+    }
 }
 #[derive(Clone, Default)]
 pub struct Book {
@@ -425,6 +439,9 @@ impl Store {
             if let Some(c) = clear {
                 t.cleared = c
             }
+            if t.is_default() {
+                tags.remove(id);
+            }
             n += 1;
         }
         self.save_tags(tags)?;
@@ -450,6 +467,9 @@ impl Store {
             }
             if let Some(value) = bookmark {
                 tag.bookmarked = value;
+            }
+            if tag.is_default() {
+                tags.remove(id);
             }
         }
         self.save_tags(tags)
@@ -1110,6 +1130,226 @@ mod tests {
         assert!(s.book.points.iter().all(|p| !s.book.tag(p).cleared));
         s.edit(&ids[..1], Some(""), None, false)?;
         assert_eq!(s.edit(&ids, None, Some(true), true)?, 2);
+        Ok(())
+    }
+    #[test]
+    fn edits_preserve_unknown_metadata_and_prune_only_empty_tags() -> Result<()> {
+        let t = temp();
+        let edited = fixture(b"edited");
+        let plain = fixture(b"plain");
+        let archived = fixture(b"archived");
+        let other = fixture(b"other");
+        let future_only = fixture(b"future-only");
+        let orphan_id = format!("WATCHER.autosave-{}", hash(b"orphan"));
+        let default_other_id = format!("IRONCLAD.autosave-{}", hash(b"default-other"));
+
+        let store = Store::open(t.0.clone(), None)?;
+        for (point, bytes) in [
+            (&edited, b"edited".as_slice()),
+            (&plain, b"plain".as_slice()),
+            (&archived, b"archived".as_slice()),
+            (&other, b"other".as_slice()),
+            (&future_only, b"future-only".as_slice()),
+        ] {
+            store.persist(point, bytes)?;
+        }
+        drop(store);
+
+        let nested = serde_json::json!({
+            "flag": false,
+            "count": 3,
+            "ratio": 1.5,
+            "empty_obj": {},
+            "empty_arr": [],
+            "nullable": null,
+            "items": [1, "two", {"deep": [true, false]}]
+        });
+        let attempts = serde_json::json!([
+            {
+                "started": "2026-12-24 12:00:00 UTC",
+                "visits": [other.id.clone()],
+                "future_outcome": {"won": true}
+            }
+        ]);
+        let initial = serde_json::json!({
+            (edited.id.clone()): {
+                "label": "Initial note",
+                "cleared": false,
+                "collection": "Act 3",
+                "bookmarked": true,
+                "practice": true,
+                "attempts": attempts,
+                "nested": nested
+            },
+            (plain.id.clone()): {
+                "label": "Temporary",
+                "cleared": false,
+                "collection": "Temp",
+                "bookmarked": true
+            },
+            (archived.id.clone()): {
+                "label": "Old run",
+                "cleared": true,
+                "practice": true
+            },
+            (other.id.clone()): {
+                "label": "",
+                "cleared": false,
+                "collection": "Untouched run",
+                "bookmarked": true,
+                "practice": true,
+                "attempts": [{"started": "2026-12-24 10:00:00 UTC", "visits": ["a", "b"]}]
+            },
+            (orphan_id.clone()): {
+                "label": "Missing checkpoint",
+                "cleared": true,
+                "practice": true,
+                "custom": {"keep": [1, 2, 3]}
+            },
+            (default_other_id.clone()): {
+                "label": "",
+                "cleared": false
+            },
+            (future_only.id.clone()): {
+                "practice": true,
+                "nested": {"schema": 4}
+            }
+        });
+        let labels_path = t.0.join("labels.json");
+        fs::write(&labels_path, serde_json::to_vec_pretty(&initial)?)?;
+        let read_labels =
+            || -> Result<Value> { Ok(serde_json::from_slice(&fs::read(&labels_path)?)?) };
+
+        let mut store = Store::open(t.0.clone(), None)?;
+        assert!(store.warnings.is_empty());
+
+        // Edit notes, collections, bookmarks, and archive state on the same entry.
+        store.edit(
+            std::slice::from_ref(&edited.id),
+            Some("  Updated note  "),
+            Some(true),
+            false,
+        )?;
+        store.organize(
+            std::slice::from_ref(&edited.id),
+            Some("Heart prep"),
+            Some(false),
+        )?;
+        let json = read_labels()?;
+        assert_eq!(json[&edited.id]["label"], "Updated note");
+        assert_eq!(json[&edited.id]["cleared"], true);
+        assert_eq!(json[&edited.id]["collection"], "Heart prep");
+        assert!(json[&edited.id].get("bookmarked").is_none());
+        assert_eq!(json[&edited.id]["practice"], true);
+        assert_eq!(json[&edited.id]["attempts"], attempts);
+        assert_eq!(json[&edited.id]["nested"], nested);
+
+        // Removing the last known field via edit and organize must preserve unknown metadata.
+        store.edit(
+            std::slice::from_ref(&edited.id),
+            Some(""),
+            Some(false),
+            false,
+        )?;
+        store.organize(std::slice::from_ref(&edited.id), Some(""), Some(false))?;
+        let json = read_labels()?;
+        assert_eq!(json[&edited.id]["label"], "");
+        assert_eq!(json[&edited.id]["cleared"], false);
+        assert!(json[&edited.id].get("collection").is_none());
+        assert!(json[&edited.id].get("bookmarked").is_none());
+        assert_eq!(json[&edited.id]["practice"], true);
+        assert_eq!(json[&edited.id]["attempts"], attempts);
+        assert_eq!(json[&edited.id]["nested"], nested);
+
+        // Removing the last known field on a plain entry without unknown metadata prunes it.
+        store.edit(std::slice::from_ref(&plain.id), Some(""), None, false)?;
+        assert!(read_labels()?.as_object().unwrap().get(&plain.id).is_some());
+        store.organize(std::slice::from_ref(&plain.id), Some(""), Some(false))?;
+        assert!(read_labels()?.as_object().unwrap().get(&plain.id).is_none());
+
+        // Deleting an archived entry replaces only that entry with a tombstone and preserves others.
+        assert_eq!(
+            store.delete_archived(std::slice::from_ref(&archived.id))?,
+            1
+        );
+        let json = read_labels()?;
+        assert_eq!(json[&archived.id]["deleted"], true);
+        assert!(json[&archived.id].get("practice").is_none());
+        assert_eq!(json[&other.id], initial[&other.id]);
+        assert_eq!(json[&orphan_id], initial[&orphan_id]);
+        assert_eq!(json[&default_other_id], initial[&default_other_id]);
+        assert_eq!(json[&future_only.id]["label"], "");
+        assert_eq!(json[&future_only.id]["cleared"], false);
+        assert_eq!(json[&future_only.id]["practice"], true);
+        assert_eq!(
+            json[&future_only.id]["nested"],
+            serde_json::json!({"schema": 4})
+        );
+
+        // Reopen and verify unknown metadata survives restart, protect=true, and invalid edits.
+        drop(store);
+        let mut reopened = Store::open(t.0.clone(), None)?;
+        assert!(reopened.warnings.is_empty());
+        reopened.organize(
+            std::slice::from_ref(&future_only.id),
+            Some("Branch A"),
+            Some(true),
+        )?;
+        assert_eq!(
+            reopened.edit(
+                std::slice::from_ref(&future_only.id),
+                None,
+                Some(true),
+                true,
+            )?,
+            0
+        );
+        assert!(
+            reopened
+                .organize(
+                    std::slice::from_ref(&future_only.id),
+                    Some("bad\ncollection"),
+                    None,
+                )
+                .is_err()
+        );
+        reopened.organize(std::slice::from_ref(&future_only.id), Some(""), Some(false))?;
+        let json = read_labels()?;
+        assert_eq!(json[&future_only.id]["practice"], true);
+        assert_eq!(
+            json[&future_only.id]["nested"],
+            serde_json::json!({"schema": 4})
+        );
+        assert_eq!(json[&edited.id]["attempts"], attempts);
+        assert_eq!(json[&edited.id]["nested"], nested);
+
+        // Malformed known fields put the archive in read-only mode without altering labels.json.
+        drop(reopened);
+        for bad in [
+            br#"{"bad":{"label":123}}"#.as_slice(),
+            br#"{"bad":{"label":null}}"#,
+            br#"{"bad":{"cleared":"yes"}}"#,
+            br#"{"bad":{"collection":42}}"#,
+            br#"{"bad":{"bookmarked":"true"}}"#,
+            br#"{"bad":{"deleted":1}}"#,
+            br#"{"bad":["not-an-object"]}"#,
+            br#"[]"#,
+        ] {
+            fs::write(&labels_path, bad)?;
+            let mut readonly = Store::open(t.0.clone(), None)?;
+            assert_eq!(readonly.warnings.len(), 1);
+            assert!(
+                readonly
+                    .edit(std::slice::from_ref(&edited.id), Some("x"), None, false)
+                    .is_err()
+            );
+            assert!(
+                readonly
+                    .organize(std::slice::from_ref(&edited.id), Some("c"), Some(true))
+                    .is_err()
+            );
+            assert_eq!(fs::read(&labels_path)?, bad);
+        }
         Ok(())
     }
     #[test]
