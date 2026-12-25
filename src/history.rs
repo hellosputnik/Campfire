@@ -578,6 +578,26 @@ mod tests {
         assert!(rx.try_recv().is_err());
     }
     #[test]
+    fn summary_exports_exact_group_and_cancel_is_inert() {
+        let mut rt = sized_fixture((840., 560.), true);
+        let (tx, rx) = std::sync::mpsc::channel();
+        rt.state.tx = Some(tx);
+        rt.frame(0.);
+        click(&mut rt, "open-run");
+        click(&mut rt, "share-run");
+        assert!(rt.overflow_warnings().is_empty());
+        click(&mut rt, "share-summary");
+        rt.resolve_file_dialog(None).unwrap();
+        rt.frame(0.1);
+        assert!(rx.try_recv().is_err());
+        click(&mut rt, "share-summary");
+        rt.resolve_file_dialog(Some(std::env::temp_dir())).unwrap();
+        rt.frame(0.1);
+        assert!(
+            matches!(rx.try_recv(),Ok(Job::Export(_,ids,campfire_core::share::Format::Summary)) if ids==["prior","new"])
+        );
+    }
+    #[test]
     fn record_picker_targets_open_timeline() {
         let mut rt = fixture();
         let (tx, rx) = std::sync::mpsc::channel();

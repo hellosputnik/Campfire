@@ -239,6 +239,7 @@ struct Retry {
 }
 pub mod installation;
 pub mod recovery;
+pub mod share;
 pub fn archive_root() -> Result<PathBuf> {
     let base = if cfg!(windows) {
         PathBuf::from(env::var_os("LOCALAPPDATA").context("LOCALAPPDATA missing")?)

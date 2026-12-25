@@ -53,6 +53,13 @@ Select a capture from the attempt, open **Replays**, and choose **Link selected*
 
 **Compare to start** compares the last linked capture with the loaded checkpoint. **Compare attempts** compares the last linked captures of two consecutive attempts at the same start. These are observed outcomes, with no assumed intermediate route or victory. Deleting a starting checkpoint removes its replay history. Deleting a visit removes its links.
 
+### Share a Run or Export a Collection
+
+Open **Run timeline → Share & export**. Both options include the entire current group, including filtered and archived captures. Pick a destination folder. Campfire creates a new subfolder and adds a number if the name is taken.
+
+- **Save summary & CSV…** creates `summary.txt` and `timeline.csv` from a fixed list of game terms and numbers. Review the first and last snapshots, largest HP drop between captures, and observed room order. The files omit seeds, profiles, timestamps, names of collections and files, notes, IDs, saves, and attached `.run` data. Only share the two files, since the on-screen timeline still shows private details.
+- **Export private archive…** copies verified checkpoint pairs and their labels, including notes, bookmarks, practice marks and replay links within the group. This contains private game data. To browse it independently, close Campfire and set `CAMPFIRE_HOME` to the new folder. To merge just checkpoints into an existing archive, use the CLI `import` command on the exported `Checkpoints` subfolder; labels do not merge. No game files are changed by an export.
+
 | Action | macOS | Windows |
 | --- | --- | --- |
 | Search | ⌘F | Ctrl+F |

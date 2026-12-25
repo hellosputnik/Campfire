@@ -29,6 +29,7 @@ use std::{
 };
 #[derive(Clone)]
 enum Job {
+    Export(PathBuf, Vec<String>, campfire_core::share::Format),
     Link(String, usize, String, bool),
     Health,
     Record(String, PathBuf),
@@ -52,6 +53,10 @@ struct Reply {
 impl Job {
     fn apply(self, s: &mut Store, reply: &mut Reply) -> anyhow::Result<String> {
         Ok(match self {
+            Self::Export(parent, ids, format) => {
+                let dir = s.export(&parent, &ids, format)?;
+                format!("Saved {}", dir.file_name().unwrap().to_string_lossy())
+            }
             Self::Link(root, index, visit, link) => {
                 s.link_visit(&root, index, &visit, link)?;
                 if link {

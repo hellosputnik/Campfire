@@ -9,6 +9,7 @@ pub struct Page {
     pub record: Option<crate::record::Record>,
     name: TextEdit,
     editing: bool,
+    sharing: bool,
 }
 
 pub fn actions(s: &State, t: &Style, p: &Point) -> El {
@@ -33,6 +34,7 @@ pub fn actions(s: &State, t: &Style, p: &Point) -> El {
                         record: None,
                         name,
                         editing: false,
+                        sharing: false,
                     });
                 }
             }),
@@ -139,6 +141,47 @@ mod tests {
     }
 }
 
+fn destination(t: &Style, points: &[&Point], format: campfire_core::share::Format) -> El {
+    use campfire_core::share::Format;
+    let (key, title, prompt) = match format {
+        Format::Summary => (
+            "share-summary",
+            "Save summary & CSV…",
+            "Choose a folder for the shareable summary and timeline",
+        ),
+        Format::Archive => (
+            "private-archive",
+            "Export private archive…",
+            "Export private game saves, notes, seeds and labels to a new folder",
+        ),
+    };
+    let ids: Vec<_> = points.iter().map(|p| p.id.clone()).collect();
+    t.button_face(key, title, Button::Secondary).on_press(
+        move |s: &mut State, tx: &mut rune::Tx| {
+            if s.busy {
+                return;
+            }
+            let ids = ids.clone();
+            tx.open_folder(
+                rune::FileDialogOptions {
+                    title: prompt.into(),
+                    add_to_recent: false,
+                    ..Default::default()
+                },
+                move |s: &mut State, result, tx| match result {
+                    Ok(Some(parent)) => s.send(Job::Export(parent, ids.clone(), format)),
+                    Ok(None) => (),
+                    Err(e) => crate::toast::show(
+                        s,
+                        tx,
+                        Err(anyhow::anyhow!("Folder picker: {e:?}")),
+                        vec![],
+                    ),
+                },
+            );
+        },
+    )
+}
 pub fn view(s: &State, t: &Style, page: &Page, width: f32) -> El {
     let Some(anchor) = s.book.points.iter().find(|p| p.id == page.id) else {
         return t.sub("Checkpoint unavailable");
@@ -209,7 +252,23 @@ pub fn view(s: &State, t: &Style, page: &Page, width: f32) -> El {
             Button::Secondary,
             |s| {
                 if let Some(page) = &mut s.journey {
-                    page.editing = !page.editing
+                    page.editing = !page.editing;
+                    page.sharing = false;
+                }
+            },
+        ));
+        tools = tools.child(t.button(
+            "share-run",
+            if page.sharing {
+                "Close summary"
+            } else {
+                "Share & export"
+            },
+            Button::Secondary,
+            |s| {
+                if let Some(page) = &mut s.journey {
+                    page.sharing = !page.sharing;
+                    page.editing = false;
                 }
             },
         ));
@@ -217,6 +276,23 @@ pub fn view(s: &State, t: &Style, page: &Page, width: f32) -> El {
     body = body.child(tools);
     if let Some(record) = &page.record {
         body = body.child(record.view(s, t)).child(t.divider());
+    } else if page.sharing {
+        use campfire_core::share::{Format, summary};
+        let privacy=t.sub("The text and CSV exclude seeds, profiles, dates, notes, collection names and raw IDs.").w_full().wrap();
+        let private=line("Private archive · Includes actual game saves, seeds, notes and labels. Keep it private.",14.,600.,t.gold).w_full().wrap();
+        body = body
+            .child(t.divider())
+            .child(privacy)
+            .child(destination(t, &points, Format::Summary))
+            .child(
+                line(summary(&points), 14., 500., t.ink)
+                    .w_full()
+                    .wrap_anywhere(),
+            )
+            .child(t.divider())
+            .child(private)
+            .child(destination(t, &points, Format::Archive))
+            .child(t.divider());
     } else if !page.editing && points.len() > 1 {
         body = body.child(crate::graph::graph(s, t, &points, width - 40.));
     }
