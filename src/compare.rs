@@ -19,8 +19,7 @@ impl State {
                     self.start_comparison(id);
                 } else if self.selected != id {
                     self.baseline = Some(id.into());
-                    self.hover = None;
-                    self.focus_preview = None;
+                    self.clear_preview();
                 }
                 self.compare_from = false;
                 return;
@@ -34,8 +33,7 @@ impl State {
     pub fn end_comparison(&mut self) {
         self.comparing_attempts = false;
         if self.baseline.take().is_some() {
-            self.hover = None;
-            self.focus_preview = None;
+            self.clear_preview();
             if self
                 .history()
                 .selected
@@ -416,7 +414,7 @@ fn entry(s: &State, t: &Style, deck: bool, id: Option<&Item>, copies: usize, key
         .wrap_anywhere(),
     );
     if let Some(info) = info {
-        node = preview::target(node.hover(t.control), key, info);
+        node = preview::target(s, node.hover(t.control), key, info);
     }
     cell(node)
 }
@@ -523,14 +521,20 @@ pub fn view(s: &State, t: &Style, from: &Point, to: Option<&Point>, width: f32) 
                         "net-changes",
                         "Changes",
                         !s.show_timeline,
-                        |s| s.show_timeline = false,
+                        |s| {
+                            s.show_timeline = false;
+                            s.clear_preview();
+                        },
                     ))
                     .child(crate::graph::toggle(
                         t,
                         "timeline",
                         "Floor by floor",
                         s.show_timeline,
-                        |s| s.show_timeline = true,
+                        |s| {
+                            s.show_timeline = true;
+                            s.clear_preview();
+                        },
                     )),
             );
         }
@@ -556,6 +560,7 @@ pub fn view(s: &State, t: &Style, from: &Point, to: Option<&Point>, width: f32) 
             .scroll(ScrollSpec {
                 stick_bottom: false,
             })
+            .on_scroll_offset_state(preview::on_scroll)
             .child(body),
     )
 }

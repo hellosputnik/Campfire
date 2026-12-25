@@ -59,8 +59,7 @@ pub fn switch(s: &State, t: &Style) -> El {
         }
         picker = picker.child(btn.on_press(move |s: &mut State| {
             s.deck.set(grid);
-            s.hover = None;
-            s.focus_preview = None;
+            s.clear_preview();
         }));
     }
     picker
@@ -171,7 +170,7 @@ pub fn render(s: &State, t: &Style, groups: &[Group], width: f32) -> El {
                             item.child(col().grow(1.).w(0.).gap(3.).child(top).child(
                                 line(body, 12., 400., t.secondary).w_full().wrap_anywhere(),
                             ));
-                        preview::target(item.hover(t.ink.alpha(0.06)), key, card)
+                        preview::target(s, item.hover(t.ink.alpha(0.06)), key, card)
                     } else {
                         item = item
                             .child(el().size(65., 51.).center().child(rune::icon(&CARDS, 30.)))

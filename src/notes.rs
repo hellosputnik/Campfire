@@ -2,7 +2,8 @@ use crate::{Button, El, Job, State, Style, TextEdit, col, el, line, row, text_in
 use rune::{Color, PointerPress, PopupItem, PopupMenu, Tx};
 
 pub fn with_menu(item: El, id: String, empty: bool, can_compare: bool) -> El {
-    item.on_secondary_press(move |_: &mut State, press: PointerPress, tx: &mut Tx| {
+    item.on_secondary_press(move |s: &mut State, press: PointerPress, tx: &mut Tx| {
+        s.clear_preview();
         let title = if empty { "Add note…" } else { "Edit note…" };
         let mut menu = PopupMenu::new().item(PopupItem::new("note", title));
         menu = menu.item(PopupItem::new("pin", "Compare from here"));
@@ -99,7 +100,10 @@ pub fn editor(s: &State, draft: &TextEdit, t: &Style) -> El {
                 .key("note-editor")
                 .role("dialog")
                 .label(title)
-                .modal(true, |s: &mut State| s.note = None)
+                .modal(true, |s: &mut State| {
+                    s.note = None;
+                    s.clear_preview();
+                })
                 .w(400.)
                 .padding(18.)
                 .gap(14.)
@@ -138,7 +142,8 @@ pub fn editor(s: &State, draft: &TextEdit, t: &Style) -> El {
                                 .grow(1.),
                         )
                         .child(t.button("cancel-note", "Cancel", Button::Secondary, |s| {
-                            s.note = None
+                            s.note = None;
+                            s.clear_preview();
                         }))
                         .child(t.button(
                             "save-note",

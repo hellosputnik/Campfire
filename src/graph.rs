@@ -67,10 +67,12 @@ pub fn graph(s: &State, t: &Style, points: &[&Point], width: f32) -> El {
                 .child(t.sub(subtitle)),
         )
         .child(toggle(t, "plot-hp", "HP", !s.compare_gold, |s| {
-            s.compare_gold = false
+            s.compare_gold = false;
+            s.clear_preview();
         }))
         .child(toggle(t, "plot-gold", "Gold", s.compare_gold, |s| {
-            s.compare_gold = true
+            s.compare_gold = true;
+            s.clear_preview();
         }));
     let (field, ink, min_span) = if s.compare_gold {
         ("gold", t.gold, 100.)

@@ -48,7 +48,7 @@ impl Names {
     pub fn offline() -> Self {
         Self::with_text(serde_json::Value::Null, serde_json::Value::Null)
     }
-    fn with_text(cards: serde_json::Value, relics: serde_json::Value) -> Self {
+    pub(crate) fn with_text(cards: serde_json::Value, relics: serde_json::Value) -> Self {
         let mut card_tiers = HashMap::new();
         let card_info = include_str!("../assets/cards.tsv")
             .lines()
