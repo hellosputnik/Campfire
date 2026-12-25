@@ -1,8 +1,10 @@
 # Campfire Changelog
 
-## Unreleased
+## 0.3.0
 
 - Bookmark a checkpoint with the ribbon beside its title. Existing practice marks count as bookmarks. Preserve earlier restore and visit metadata without manual replay management.
+- Load checkpoints in parallel and render only the visible portion of the history sidebar for large archives.
+- Find **Capture & Recovery** in the **File** menu.
 - Move Timeline beside Compare, Archive and Load checkpoint. Keep comparisons in capture order, including returns to lower floors and comparisons across runs.
 - Group adjacent checkpoints by floor in **Timeline** and list each revisit separately. Show checkpoint links and badges directly beneath the recorded outcomes.
 - Show all recorded card and boss relic options together and emphasize the chosen item in bold.

@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 # Numeric macOS build number (CFBundleVersion), separate from human-readable build identity.
-BUNDLE_VERSION="7"
+BUNDLE_VERSION="8"
 
 package_version=$(awk '
   /^\[package\]/ { in_pkg = 1; next }
