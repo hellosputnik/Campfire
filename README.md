@@ -81,7 +81,7 @@ If Campfire can’t verify that the game is closed, it stops the restore. Other 
 
 ### Capture Health and Recovery
 
-Open **Capture & recovery** to see the active installation, last scan and last successful scan this session, newest checkpoint, and any warnings. Click **Refresh** for a fresh snapshot. Scanning continues while this page is open.
+Open **File → Capture & Recovery** to see the active installation, last scan and last successful scan this session, newest checkpoint, and any warnings. Click **Refresh** for a fresh snapshot. Scanning continues while this page is open.
 
 The **Before restore** list includes original autosaves and backups. Campfire checks new copies against the hashes recorded at the time of replacement. Older copies display **No original checksum**. Choose **Review** to inspect one copy, then **Replace both saves** to load that file into both slots. This creates a fresh recovery folder. If a restore was interrupted, resolve the warning first.
 

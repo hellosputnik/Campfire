@@ -1391,11 +1391,23 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         rt.state.tx = Some(tx);
         rt.frame(0.);
-        click(&mut rt, "health");
+        assert!(rt.find("health").is_none());
+        let menu = crate::file_menu_items();
+        let item = menu
+            .iter()
+            .find(|item| item.item_id() == "capture-recovery")
+            .expect("Capture & Recovery menu item");
+        assert_eq!(item.title(), "Capture & Recovery");
+        assert_eq!(item.location(), &rune::MenuLocation::Named("File".into()));
+        assert!(item.is_enabled());
+        assert!(item.key_equivalent_shortcut().is_none());
+        rt.update(|s, tx| assert!(item.invoke(s, tx)));
+        rt.frame(0.1);
         let health = rx.try_recv().unwrap();
         assert!(matches!(health, Job::Health));
         let root =
             std::env::temp_dir().join(format!("campfire-ui-recovery-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir(&root).unwrap();
         let folder = root.join("Before restore/attempt");
         std::fs::create_dir_all(&folder).unwrap();
@@ -1414,6 +1426,7 @@ mod tests {
         rt.frame(0.);
         rt.frame(0.4);
         assert!(rt.state.health.is_some());
+        assert!(rt.find("health").is_none());
         assert!(rt.find("refresh-health").is_some());
         assert!(rt.find("restore").is_none());
         assert!(rt.overflow_warnings().is_empty());
@@ -1424,8 +1437,163 @@ mod tests {
         ));
         rt.state.busy = false;
         press(&mut rt, Key::Escape);
+        assert!(rt.state.health.is_none());
         assert!(rt.find("restore").is_some());
         assert!(rx.try_recv().is_err());
+    }
+    #[test]
+    fn capture_recovery_file_menu_preserves_guards_warnings_and_layout() {
+        let menu = crate::file_menu_items();
+        let summary: Vec<_> = menu
+            .iter()
+            .map(|item| {
+                (
+                    item.item_id(),
+                    item.title(),
+                    item.location().clone(),
+                    item.is_enabled(),
+                    item.key_equivalent_shortcut().is_some(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            summary,
+            [
+                (
+                    "locate-game",
+                    "Locate Game…",
+                    rune::MenuLocation::Named("File".into()),
+                    true,
+                    false
+                ),
+                (
+                    "show-practice",
+                    "Show Practice",
+                    rune::MenuLocation::Named("File".into()),
+                    true,
+                    false
+                ),
+                (
+                    "capture-recovery",
+                    "Capture & Recovery",
+                    rune::MenuLocation::Named("File".into()),
+                    true,
+                    false
+                ),
+            ]
+        );
+        let capture = &menu[2];
+
+        let size = (840., 560.);
+        let app = crate::file_menu_items().into_iter().fold(
+            App::new(AppSpec {
+                on_key: Some(key),
+                poll: Some(toast::poll),
+                ..AppSpec::new("Campfire", size, State::default, view)
+            }),
+            App::menu_item,
+        );
+        let handle = app.handle();
+        let mut rt = app.headless_runtime(size, Env::new(true, 1.));
+        assert!(handle.take_menu_errors().is_empty());
+
+        // Without an active store channel, Capture & Recovery is a no-op and header warnings render cleanly.
+        rt.state.monitor = Some("Could not open archive. Fixture error".into());
+        rt.frame(0.);
+        assert!(rt.find("health").is_none());
+        assert!(rt.overflow_warnings().is_empty());
+        rt.update(|s, tx| assert!(capture.invoke(s, tx)));
+        assert!(!rt.state.busy);
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        rt.state.tx = Some(tx);
+        rt.state.archive_warning = true;
+        rt.state.busy = true;
+        rt.frame(0.);
+        assert!(rt.find("health").is_none());
+        assert!(rt.overflow_warnings().is_empty());
+        // Busy state blocks duplicate jobs.
+        rt.update(|s, tx| assert!(capture.invoke(s, tx)));
+        assert!(rx.try_recv().is_err());
+
+        // Modal note editor, pending confirmation, existing health panel, and restore preview guard the action.
+        rt.state.busy = false;
+        rt.state.note = Some(rune::TextEdit::new("draft"));
+        rt.update(|s, tx| assert!(capture.invoke(s, tx)));
+        assert!(rx.try_recv().is_err());
+        rt.state.note = None;
+
+        rt.state.pending = Some(crate::Confirmation {
+            question: "Move?".into(),
+            ids: vec!["new".into()],
+            delete: false,
+        });
+        rt.update(|s, tx| assert!(capture.invoke(s, tx)));
+        assert!(rx.try_recv().is_err());
+        rt.state.pending = None;
+
+        rt.state.health = Some(crate::restore::Health {
+            last_scan: None,
+            last_success: None,
+            game: None,
+            warnings: vec![],
+            copies: vec![],
+        });
+        rt.update(|s, tx| assert!(capture.invoke(s, tx)));
+        assert!(rx.try_recv().is_err());
+        rt.state.health = None;
+
+        // Ready state dispatches Job::Health through the File menu route.
+        rt.update(|s, tx| assert!(capture.invoke(s, tx)));
+        assert!(matches!(rx.try_recv(), Ok(Job::Health)));
+        assert!(rt.state.busy);
+        assert!(rt.find("health").is_none());
+        assert!(rt.overflow_warnings().is_empty());
+    }
+    #[test]
+    fn footer_archive_button_matches_secondary_style_order_and_behavior() {
+        for dark in [true, false] {
+            let mut rt = sized_fixture((840., 560.), dark);
+            let (tx, rx) = std::sync::mpsc::channel();
+            rt.state.tx = Some(tx);
+            rt.frame(0.);
+
+            let (folder_rect, _) = rt.presented("open-folder").unwrap();
+            let (compare_rect, _) = rt.presented("start-compare").unwrap();
+            let (archive_rect, _) = rt.presented("clear").unwrap();
+            let (restore_rect, _) = rt.presented("restore").unwrap();
+            assert!(folder_rect[0] < compare_rect[0]);
+            assert!(compare_rect[0] < archive_rect[0]);
+            assert!(archive_rect[0] < restore_rect[0]);
+            assert_eq!(folder_rect[1], compare_rect[1]);
+            assert_eq!(compare_rect[1], archive_rect[1]);
+            assert_eq!(archive_rect[1], restore_rect[1]);
+            assert!(rt.overflow_warnings().is_empty());
+
+            let button_fill = |rect: [f32; 4]| {
+                rt.instances()
+                    .iter()
+                    .find(|inst| {
+                        inst.radii == [6.; 4]
+                            && (0..4).all(|i| (inst.rect[i] - rect[i]).abs() <= 1.)
+                    })
+                    .map(|inst| inst.fill)
+            };
+            let compare_fill = button_fill(compare_rect).expect("Compare button fill");
+            let archive_fill = button_fill(archive_rect).expect("Archive button fill");
+            assert_eq!(archive_fill, compare_fill);
+            assert!(archive_fill[3] > 0.99);
+            assert!(button_fill(folder_rect).is_none_or(|fill| fill[3] == 0.));
+
+            let tree = format!("{:?}", rt.accessibility_tree());
+            assert!(tree.contains("Archive checkpoint"));
+            assert!(tree.contains("Compare"));
+            assert!(tree.contains("Load checkpoint"));
+
+            click(&mut rt, "clear");
+            assert!(matches!(rx.try_recv(), Ok(Job::Archive(ids, false)) if ids == ["new"]));
+            assert!(rx.try_recv().is_err());
+        }
     }
     #[test]
     fn summary_exports_exact_group_and_cancel_is_inert() {

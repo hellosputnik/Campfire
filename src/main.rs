@@ -307,6 +307,15 @@ impl State {
             self.query = TextEdit::new("is:practice");
         }
     }
+    fn open_capture_recovery(&mut self) {
+        if self.plan.is_none()
+            && self.health.is_none()
+            && self.pending.is_none()
+            && self.note.is_none()
+        {
+            self.send(Job::Health);
+        }
+    }
 }
 fn checkpoint_title(p: &Point, tag: &campfire_core::Tag) -> String {
     let mut title = floor(p);
@@ -1163,13 +1172,6 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     if s.busy {
         top = top.child(t.sub("Working…"));
     }
-    if s.tx.is_some() && s.plan.is_none() && s.health.is_none() && s.pending.is_none() {
-        top = top.child(
-            t.button("health", "Capture & recovery", Button::Secondary, |s| {
-                s.send(Job::Health)
-            }),
-        );
-    }
     if let Some(message) = &s.monitor
         && s.tx.is_none()
     {
@@ -1323,7 +1325,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             footer = footer.child(t.button(
                 "clear",
                 "Archive checkpoint",
-                Button::Quiet,
+                Button::Secondary,
                 move |s| s.send(Job::Archive(vec![id.clone()], false)),
             ));
             if !s.missing_game {
@@ -1489,6 +1491,24 @@ fn refresh_game(h: &rune::AppHandle<State>, game: Option<&Path>, generation: u64
     });
 }
 
+fn file_menu_items() -> [rune::MenuItem<State>; 3] {
+    [
+        rune::MenuItem::new("Locate Game…", locate)
+            .id("locate-game")
+            .menu("File"),
+        rune::MenuItem::new("Show Practice", |s: &mut State, _: &mut rune::Tx| {
+            s.show_practice();
+        })
+        .id("show-practice")
+        .menu("File"),
+        rune::MenuItem::new("Capture & Recovery", |s: &mut State, _: &mut rune::Tx| {
+            s.open_capture_recovery();
+        })
+        .id("capture-recovery")
+        .menu("File"),
+    ]
+}
+
 fn main() {
     // The Dock can retain a placeholder after the bundle is rebuilt in place.
     #[cfg(target_os = "macos")]
@@ -1511,18 +1531,7 @@ fn main() {
             view,
         )
     });
-    let app = app.menu_item(
-        rune::MenuItem::new("Locate Game…", locate)
-            .id("locate-game")
-            .menu("File"),
-    );
-    let app = app.menu_item(
-        rune::MenuItem::new("Show Practice", |s: &mut State, _: &mut rune::Tx| {
-            s.show_practice();
-        })
-        .id("show-practice")
-        .menu("File"),
-    );
+    let app = file_menu_items().into_iter().fold(app, App::menu_item);
     let app = app.chrome(rune::Chrome {
         full_size_content: false,
         ..Default::default()
