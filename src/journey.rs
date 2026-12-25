@@ -17,8 +17,8 @@ pub fn actions(s: &State, t: &Style, p: &Point) -> El {
     let bookmark = id.clone();
     let practice = id.clone();
     let replay = id.clone();
-    let training = s.book.tag(p).practice;
-    let marked = s.book.tag(p).bookmarked;
+    let training = s.book.is_practice(p);
+    let marked = s.book.is_bookmarked(p);
     row()
         .w_full()
         .gap(6.)
@@ -63,7 +63,7 @@ pub fn actions(s: &State, t: &Style, p: &Point) -> El {
 
 pub fn jump(s: &mut State, id: &str) {
     if let Some(p) = s.book.points.iter().find(|p| p.id == id) {
-        s.cleared = s.book.tag(p).cleared;
+        s.cleared = s.book.is_cleared(p);
         s.expanded.insert(Run::of(s, p), true);
         s.filter = None;
         s.query.clear();

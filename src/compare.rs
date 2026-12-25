@@ -138,6 +138,216 @@ fn changes(a: &Point, b: &Point, deck: bool) -> Vec<Change> {
     out
 }
 
+fn extract_card(v: &serde_json::Value) -> (&str, i64, i64) {
+    let Some(obj) = v.as_object() else {
+        return ("?", 0, 0);
+    };
+    let mut title = None;
+    let mut id = None;
+    let mut upgrades = 0i64;
+    let mut misc = 0i64;
+    for (k, val) in obj {
+        match k.as_str() {
+            "title" => title = val.as_str(),
+            "id" => id = val.as_str(),
+            "upgrades" => upgrades = val.as_i64().unwrap_or(0),
+            "misc" => misc = val.as_i64().unwrap_or(0),
+            _ => {}
+        }
+    }
+    (title.or(id).unwrap_or("?"), upgrades, misc)
+}
+
+fn format_card(raw_id: &str, upgrades: i64) -> String {
+    match upgrades {
+        0 => raw_id.to_owned(),
+        1 => format!("{raw_id}+"),
+        n => format!("{raw_id}+{n}"),
+    }
+}
+
+fn card_raw_matches(raw_id: &str, upgrades: i64, term: &str) -> bool {
+    let search_suffix = match upgrades {
+        0 => false,
+        1 => term.contains('+'),
+        _ => term
+            .bytes()
+            .any(|b| b == b'+' || b == b'-' || b.is_ascii_digit()),
+    };
+    if search_suffix {
+        crate::names::contains_lower(&format_card(raw_id, upgrades), term)
+    } else {
+        crate::names::contains_lower(raw_id, term)
+    }
+}
+
+fn card_matches_term(s: &State, raw_id: &str, upgrades: i64, term: &str) -> bool {
+    card_raw_matches(raw_id, upgrades, term) || s.names.card_matches_lower(raw_id, upgrades, term)
+}
+
+fn card_rank(raw_id: &str, upgrades: i64) -> u32 {
+    if !raw_id.contains('+') {
+        match upgrades {
+            0 => 0,
+            1 => 1,
+            n if n > 0 && n <= u32::MAX as i64 => n as u32,
+            _ => 1,
+        }
+    } else {
+        rank(&format_card(raw_id, upgrades))
+    }
+}
+
+fn matches_relic_change(s: &State, a: &Point, b: &Point, kind: &str, term: &str) -> bool {
+    if !matches!(kind, "gained" | "lost") {
+        return false;
+    }
+    let relics_a = a.state["relics"].as_array();
+    let relics_b = b.state["relics"].as_array();
+    if relics_a == relics_b {
+        return false;
+    }
+    let slice_a = relics_a.map_or(&[][..], Vec::as_slice);
+    let slice_b = relics_b.map_or(&[][..], Vec::as_slice);
+    let target = if kind == "gained" { slice_b } else { slice_a };
+    let mut checked: Vec<&str> = Vec::new();
+    for v in target {
+        let Some(id) = v.as_str() else {
+            continue;
+        };
+        if !crate::names::contains_lower(id, term) && !s.names.relic_matches_lower(id, term) {
+            continue;
+        }
+        if checked.contains(&id) {
+            continue;
+        }
+        checked.push(id);
+        let count_a = slice_a.iter().filter(|x| x.as_str() == Some(id)).count();
+        let count_b = slice_b.iter().filter(|x| x.as_str() == Some(id)).count();
+        if (kind == "gained" && count_b > count_a) || (kind == "lost" && count_a > count_b) {
+            return true;
+        }
+    }
+    false
+}
+
+fn matches_card_change(s: &State, a: &Point, b: &Point, kind: &str, term: &str) -> bool {
+    let cards_a = a.state["cards"].as_array();
+    let cards_b = b.state["cards"].as_array();
+    if cards_a == cards_b {
+        return false;
+    }
+    let slice_a = cards_a.map_or(&[][..], Vec::as_slice);
+    let slice_b = cards_b.map_or(&[][..], Vec::as_slice);
+    let target = if kind == "lost" { slice_a } else { slice_b };
+    let mut checked_bases: Vec<&str> = Vec::new();
+    for v in target {
+        let (raw_id, upgrades, _) = extract_card(v);
+        if !card_matches_term(s, raw_id, upgrades, term) {
+            continue;
+        }
+        let base = raw_id.split('+').next().unwrap_or(raw_id);
+        if checked_bases.contains(&base) {
+            continue;
+        }
+        checked_bases.push(base);
+
+        // Diff only cards belonging to this base group, matching `changes(a, b, true)` exactly.
+        let mut has_plus_in_raw = raw_id.contains('+');
+        let mut before: Vec<(&str, i64, i64, u32)> = Vec::new();
+        for va in slice_a {
+            let (id, up, misc) = extract_card(va);
+            if id.split('+').next().unwrap_or(id) == base {
+                has_plus_in_raw |= id.contains('+');
+                before.push((id, up, misc, card_rank(id, up)));
+            }
+        }
+        let mut after: Vec<(&str, i64, i64, u32)> = Vec::new();
+        for vb in slice_b {
+            let (id, up, misc) = extract_card(vb);
+            if id.split('+').next().unwrap_or(id) == base {
+                has_plus_in_raw |= id.contains('+');
+                after.push((id, up, misc, card_rank(id, up)));
+            }
+        }
+
+        if has_plus_in_raw {
+            // Exact fallback for rare card IDs containing '+'.
+            let mut before_items: Vec<Item> = before
+                .iter()
+                .map(|&(id, up, misc, _)| Item {
+                    id: format_card(id, up),
+                    misc,
+                })
+                .collect();
+            let mut after_items: Vec<Item> = after
+                .iter()
+                .map(|&(id, up, misc, _)| Item {
+                    id: format_card(id, up),
+                    misc,
+                })
+                .collect();
+            before_items.retain(|item| {
+                if let Some(i) = after_items.iter().position(|other| other == item) {
+                    after_items.swap_remove(i);
+                    false
+                } else {
+                    true
+                }
+            });
+            before_items.sort_by_key(|v| (rank(v), v.misc));
+            after_items.sort_by_key(|v| (rank(v), v.misc));
+            for i in 0..before_items.len().max(after_items.len()) {
+                let item = match (kind, before_items.get(i), after_items.get(i)) {
+                    ("gained", None, Some(y)) => y,
+                    ("lost", Some(x), None) => x,
+                    ("upgraded", Some(x), Some(y)) if rank(x) < rank(y) => y,
+                    ("value", Some(x), Some(y)) if x.misc != y.misc => y,
+                    _ => continue,
+                };
+                if item.to_lowercase().contains(term)
+                    || s.names.card(item).to_lowercase().contains(term)
+                {
+                    return true;
+                }
+            }
+            continue;
+        }
+
+        // Fast zero-allocation diff when raw IDs contain no '+'.
+        before.retain(|&(id, up, misc, _)| {
+            if let Some(i) = after
+                .iter()
+                .position(|&(oid, oup, omisc, _)| oid == id && oup == up && omisc == misc)
+            {
+                after.swap_remove(i);
+                false
+            } else {
+                true
+            }
+        });
+        before.sort_by_key(|&(_, _, misc, r)| (r, misc));
+        after.sort_by_key(|&(_, _, misc, r)| (r, misc));
+        for i in 0..before.len().max(after.len()) {
+            let matched = match (kind, before.get(i), after.get(i)) {
+                ("gained", None, Some(&(id, up, _, _))) => card_matches_term(s, id, up, term),
+                ("lost", Some(&(id, up, _, _)), None) => card_matches_term(s, id, up, term),
+                ("upgraded", Some(&(_, _, _, rx)), Some(&(id, up, _, ry))) if rx < ry => {
+                    card_matches_term(s, id, up, term)
+                }
+                ("value", Some(&(_, _, mx, _)), Some(&(id, up, my, _))) if mx != my => {
+                    card_matches_term(s, id, up, term)
+                }
+                _ => false,
+            };
+            if matched {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 pub fn matches_change(s: &State, a: &Point, b: &Point, kind: &str, term: &str) -> bool {
     if matches!(kind, "hp" | "gold") {
         let field = if kind == "hp" {
@@ -154,23 +364,7 @@ pub fn matches_change(s: &State, a: &Point, b: &Point, kind: &str, term: &str) -
             _ => false,
         };
     }
-    [true, false].into_iter().any(|deck| {
-        changes(a, b, deck).into_iter().any(|c| {
-            let item = match (kind, c.before, c.after) {
-                ("gained", None, Some(y)) => y,
-                ("lost", Some(x), None) => x,
-                ("upgraded", Some(x), Some(y)) if rank(&x) < rank(&y) => y,
-                ("value", Some(x), Some(y)) if x.misc != y.misc => y,
-                _ => return false,
-            };
-            item.to_lowercase().contains(term)
-                || if deck {
-                    s.names.card(&item).to_lowercase().contains(term)
-                } else {
-                    s.names.relic(&item).to_lowercase().contains(term)
-                }
-        })
-    })
+    matches_card_change(s, a, b, kind, term) || matches_relic_change(s, a, b, kind, term)
 }
 
 fn cell(node: El) -> El {
@@ -210,9 +404,9 @@ fn endpoint(s: &State, t: &Style, p: &Point, label: &str) -> El {
             .w_full()
             .wrap_anywhere(),
         );
-    let tag = s.book.tag(p);
-    if !tag.label.is_empty() {
-        content = content.child(line(tag.label, 12., 500., t.gold).wrap_anywhere().w_full());
+    let label = s.book.label(p);
+    if !label.is_empty() {
+        content = content.child(line(label, 12., 500., t.gold).wrap_anywhere().w_full());
     }
     cell(content)
 }
@@ -564,6 +758,145 @@ pub fn view(s: &State, t: &Style, from: &Point, to: Option<&Point>, width: f32) 
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn matches_change_matches_reference_across_all_kinds() {
+        let mut s = State::default();
+        s.set_names(crate::names::Names::with_text(
+            json!({
+                "Strike_R": {"NAME": "Strike"},
+                "Adaptation": {"NAME": "Rushdown"},
+                "RitualDagger": {"NAME": "Ritual Dagger"},
+                "Genetic Algorithm": {"NAME": "Genetic Algorithm"},
+                "Searing Blow": {"NAME": "Searing Blow"},
+                "Bash": {"NAME": "Bash"}
+            }),
+            json!({
+                "PureWater": {"NAME": "Pure Water"},
+                "Lantern": {"NAME": "Lantern"},
+                "Anchor": {"NAME": "Anchor"}
+            }),
+        ));
+
+        let a = Point {
+            id: "a".into(),
+            name: "IRONCLAD.autosave".into(),
+            date: 1.,
+            digest: String::new(),
+            state: json!({
+                "current_health": 70,
+                "gold": 100,
+                "cards": [
+                    {"id": "Strike_R"},
+                    {"id": "Strike_R"},
+                    {"id": "Bash"},
+                    {"id": "Searing Blow", "upgrades": 2},
+                    {"id": "Genetic Algorithm", "misc": 3},
+                    {"id": "Genetic Algorithm", "misc": 1},
+                    {"id": "Foo+Bar", "upgrades": 0}
+                ],
+                "relics": ["PureWater", "Anchor", "Anchor"]
+            }),
+        };
+        let b = Point {
+            id: "b".into(),
+            name: "IRONCLAD.autosave".into(),
+            date: 2.,
+            digest: String::new(),
+            state: json!({
+                "current_health": 56,
+                "gold": 145,
+                "cards": [
+                    {"id": "Strike_R"},
+                    {"id": "Strike_R", "upgrades": 1},
+                    {"id": "Bash", "upgrades": 1},
+                    {"id": "Searing Blow", "upgrades": 3},
+                    {"id": "Genetic Algorithm", "misc": 3},
+                    {"id": "Genetic Algorithm", "misc": 7},
+                    {"id": "Adaptation"},
+                    {"id": "RitualDagger", "misc": 15}
+                ],
+                "relics": ["PureWater", "Anchor", "Lantern"]
+            }),
+        };
+
+        let reference = |s: &State, a: &Point, b: &Point, kind: &str, term: &str| -> bool {
+            if matches!(kind, "hp" | "gold") {
+                let field = if kind == "hp" {
+                    "current_health"
+                } else {
+                    "gold"
+                };
+                return match (
+                    a.state[field].as_i64(),
+                    b.state[field].as_i64(),
+                    term.parse::<i64>(),
+                ) {
+                    (Some(x), Some(y), Ok(n)) => y.checked_sub(x) == Some(n),
+                    _ => false,
+                };
+            }
+            [true, false].into_iter().any(|deck| {
+                changes(a, b, deck).into_iter().any(|c| {
+                    let item = match (kind, c.before, c.after) {
+                        ("gained", None, Some(y)) => y,
+                        ("lost", Some(x), None) => x,
+                        ("upgraded", Some(x), Some(y)) if rank(&x) < rank(&y) => y,
+                        ("value", Some(x), Some(y)) if x.misc != y.misc => y,
+                        _ => return false,
+                    };
+                    item.to_lowercase().contains(term)
+                        || if deck {
+                            s.names.card(&item).to_lowercase().contains(term)
+                        } else {
+                            s.names.relic(&item).to_lowercase().contains(term)
+                        }
+                })
+            })
+        };
+
+        let pairs = [(&a, &b), (&b, &a), (&a, &a)];
+        let kinds = ["gained", "lost", "upgraded", "value", "hp", "gold"];
+        let terms = [
+            "",
+            "strike",
+            "strike+",
+            "strike_r",
+            "bash",
+            "bash+",
+            "rushdown",
+            "adaptation",
+            "searing",
+            "+3",
+            "genetic",
+            "ritual dagger",
+            "ritualdagger",
+            "foo+bar",
+            "lantern",
+            "anchor",
+            "pure water",
+            "-14",
+            "+14",
+            "+45",
+            "-45",
+            "0",
+            "notanumber",
+            "zzzz",
+        ];
+
+        for (p1, p2) in pairs {
+            for kind in kinds {
+                for term in terms {
+                    assert_eq!(
+                        matches_change(&s, p1, p2, kind, term),
+                        reference(&s, p1, p2, kind, term),
+                        "mismatch for kind={kind:?} term={term:?} ({} -> {})",
+                        p1.id,
+                        p2.id
+                    );
+                }
+            }
+        }
+    }
     #[test]
     fn saved_values_match_exact_duplicate_first() {
         let mut a = Point {

@@ -4,12 +4,14 @@ use std::{collections::HashMap, path::Path, process::Command};
 
 #[derive(Default)]
 pub struct Names {
-    cards: serde_json::Value,
+    card_names: HashMap<String, String>,
+    card_names_lower: HashMap<String, String>,
     card_info: HashMap<String, [Preview; 2]>,
     card_tiers: HashMap<&'static str, &'static str>,
     tiers: HashMap<&'static str, &'static str>,
     pub relic_info: HashMap<String, Preview>,
-    relics: serde_json::Value,
+    relic_names: HashMap<String, String>,
+    relic_names_lower: HashMap<String, String>,
 }
 
 pub fn game_entry(jar: &Path, entry: &str) -> Option<Vec<u8>> {
@@ -48,7 +50,7 @@ impl Names {
     pub fn offline() -> Self {
         Self::with_text(serde_json::Value::Null, serde_json::Value::Null)
     }
-    fn with_text(cards: serde_json::Value, relics: serde_json::Value) -> Self {
+    pub(crate) fn with_text(cards: serde_json::Value, relics: serde_json::Value) -> Self {
         let mut card_tiers = HashMap::new();
         let card_info = include_str!("../assets/cards.tsv")
             .lines()
@@ -78,13 +80,39 @@ impl Names {
                 Some((f[0].to_string(), Preview::relic(&f, relics.get(f[0])?)))
             })
             .collect();
+        let mut card_names = HashMap::new();
+        let mut card_names_lower = HashMap::new();
+        if let Some(map) = cards.as_object() {
+            card_names.reserve(map.len());
+            card_names_lower.reserve(map.len());
+            for (id, value) in map {
+                if let Some(name) = value["NAME"].as_str() {
+                    card_names.insert(id.clone(), name.to_owned());
+                    card_names_lower.insert(id.clone(), name.to_lowercase());
+                }
+            }
+        }
+        let mut relic_names = HashMap::new();
+        let mut relic_names_lower = HashMap::new();
+        if let Some(map) = relics.as_object() {
+            relic_names.reserve(map.len());
+            relic_names_lower.reserve(map.len());
+            for (id, value) in map {
+                if let Some(name) = value["NAME"].as_str() {
+                    relic_names.insert(id.clone(), name.to_owned());
+                    relic_names_lower.insert(id.clone(), name.to_lowercase());
+                }
+            }
+        }
         Self {
-            cards,
-            relics,
+            card_names,
+            card_names_lower,
             card_info,
             card_tiers,
             tiers,
             relic_info,
+            relic_names,
+            relic_names_lower,
         }
     }
     pub fn card_tier(&self, id: &str) -> &'static str {
@@ -169,27 +197,130 @@ impl Names {
     }
     pub fn card(&self, card: &str) -> String {
         let (id, upgrade) = card.split_at(card.find('+').unwrap_or(card.len()));
-        match self.cards[id]["NAME"].as_str() {
+        match self.card_names.get(id) {
             Some(name) => format!("{name}{upgrade}"),
             None => card.to_owned(),
         }
     }
 
     pub fn relic<'a>(&'a self, id: &'a str) -> &'a str {
-        self.relics[id]["NAME"].as_str().unwrap_or(id)
+        self.relic_names.get(id).map_or(id, String::as_str)
+    }
+
+    pub(crate) fn card_display_lower(&self, id: &str) -> Option<&str> {
+        self.card_names_lower.get(id).map(String::as_str)
+    }
+
+    pub(crate) fn relic_display_lower(&self, id: &str) -> Option<&str> {
+        self.relic_names_lower.get(id).map(String::as_str)
+    }
+
+    pub(crate) fn card_matches_lower(
+        &self,
+        raw_id: &str,
+        upgrades: i64,
+        query_lower: &str,
+    ) -> bool {
+        if raw_id.contains('+') {
+            let formatted = match upgrades {
+                0 => raw_id.to_owned(),
+                1 => format!("{raw_id}+"),
+                n => format!("{raw_id}+{n}"),
+            };
+            return self.card(&formatted).to_lowercase().contains(query_lower);
+        }
+        let check_upgrade = query_lower
+            .bytes()
+            .any(|b| b == b'+' || b == b'-' || b.is_ascii_digit());
+        if let Some(display_lower) = self.card_names_lower.get(raw_id) {
+            if upgrades == 0 || !check_upgrade || (upgrades == 1 && !query_lower.contains('+')) {
+                display_lower.contains(query_lower)
+            } else if upgrades == 1 {
+                format!("{display_lower}+").contains(query_lower)
+            } else {
+                format!("{display_lower}+{upgrades}").contains(query_lower)
+            }
+        } else if upgrades == 0 || !check_upgrade || (upgrades == 1 && !query_lower.contains('+')) {
+            contains_lower(raw_id, query_lower)
+        } else if upgrades == 1 {
+            contains_lower(&format!("{raw_id}+"), query_lower)
+        } else {
+            contains_lower(&format!("{raw_id}+{upgrades}"), query_lower)
+        }
+    }
+
+    pub(crate) fn relic_matches_lower(&self, id: &str, query_lower: &str) -> bool {
+        match self.relic_names_lower.get(id) {
+            Some(display_lower) => display_lower.contains(query_lower),
+            None => contains_lower(id, query_lower),
+        }
     }
 
     pub fn matches(&self, p: &campfire_core::Point, query: &str) -> bool {
-        p.cards()
-            .iter()
-            .any(|v| self.card(v).to_lowercase().contains(query))
-            || p.state["relics"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|v| v.as_str())
-                .any(|v| self.relic(v).to_lowercase().contains(query))
+        if let Some(cards) = p.state["cards"].as_array() {
+            for v in cards {
+                let (id, upgrades) = extract_card_id_upgrades(v);
+                if self.card_matches_lower(id, upgrades, query) {
+                    return true;
+                }
+            }
+        }
+        if let Some(relics) = p.state["relics"].as_array() {
+            for v in relics {
+                if let Some(id) = v.as_str()
+                    && self.relic_matches_lower(id, query)
+                {
+                    return true;
+                }
+            }
+        }
+        false
     }
+}
+
+pub(crate) fn extract_card_id_upgrades(v: &serde_json::Value) -> (&str, i64) {
+    let Some(obj) = v.as_object() else {
+        return ("?", 0);
+    };
+    let mut title = None;
+    let mut id = None;
+    let mut upgrades = 0i64;
+    for (k, val) in obj {
+        match k.as_str() {
+            "title" => title = val.as_str(),
+            "id" => id = val.as_str(),
+            "upgrades" => upgrades = val.as_i64().unwrap_or(0),
+            _ => {}
+        }
+    }
+    (title.or(id).unwrap_or("?"), upgrades)
+}
+
+pub(crate) fn contains_lower(haystack: &str, needle_lower: &str) -> bool {
+    if needle_lower.is_empty() {
+        return true;
+    }
+    if needle_lower.is_ascii() && haystack.is_ascii() {
+        let h = haystack.as_bytes();
+        let n = needle_lower.as_bytes();
+        if n.len() > h.len() {
+            return false;
+        }
+        let first = n[0];
+        let limit = h.len() - n.len();
+        for i in 0..=limit {
+            if h[i].to_ascii_lowercase() == first
+                && h[i + 1..i + n.len()]
+                    .iter()
+                    .zip(&n[1..])
+                    .all(|(&a, &b)| a.to_ascii_lowercase() == b)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+    haystack.to_lowercase().contains(needle_lower)
 }
 
 #[cfg(test)]

@@ -33,7 +33,7 @@ pub fn with_menu(item: El, id: String, empty: bool, can_compare: bool) -> El {
 
 pub fn begin(s: &mut State, id: &str, tx: &mut Tx) {
     if let Some(p) = s.book.points.iter().find(|p| p.id == id) {
-        let mut draft = TextEdit::new(&s.book.tag(p).label);
+        let mut draft = TextEdit::new(s.book.label(p));
         draft.set_max_len(Some(100));
         s.select(id);
         s.note = Some(draft);
@@ -49,7 +49,7 @@ fn save(s: &mut State) {
         if s.book
             .points
             .iter()
-            .any(|p| p.id == s.selected && s.book.tag(p).label != note)
+            .any(|p| p.id == s.selected && s.book.label(p) != note)
         {
             s.note_error = None;
             s.send(Job::Note(s.selected.clone(), note.to_owned()));
@@ -85,7 +85,7 @@ pub fn editor(s: &State, draft: &TextEdit, t: &Style) -> El {
         .book
         .points
         .iter()
-        .any(|p| p.id == s.selected && !s.book.tag(p).label.is_empty());
+        .any(|p| p.id == s.selected && !s.book.label(p).is_empty());
     let title = if existing { "Edit note" } else { "Add note" };
     let remove = existing && draft.text.trim().is_empty();
     let action = if remove { "Remove note" } else { "Save note" };

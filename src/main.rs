@@ -19,10 +19,13 @@ use campfire_core::paths;
 use campfire_core::{Book, Point, Store, archive_root, installation};
 use hero::Hero;
 use rune::{
-    App, AppSpec, Color, Cx, El, Icon, ScrollSpec, TextEdit, TextStyle, col, el, icon, row, text,
-    text_input, tok::type_,
+    App, AppSpec, Color, Cx, El, GrowthSpec, Icon, ScrollSpec, TextEdit, TextStyle, col, el, icon,
+    row, text, text_input, tok::type_,
 };
+use std::borrow::Cow;
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::{
     sync::mpsc::{self, RecvTimeoutError, Sender},
     time::Duration,
@@ -180,6 +183,8 @@ struct State {
     deck: deck::Preference,
     book: Book,
     names: names::Names,
+    history_index: RefCell<Option<history::HistoryIndex>>,
+    index_enabled: bool,
     art: preview::Art,
     hover: Option<(String, preview::Preview)>,
     focus_preview: Option<(String, preview::Preview)>,
@@ -217,6 +222,8 @@ impl Default for State {
             deck: Default::default(),
             book: Book::default(),
             names: names::Names::default(),
+            history_index: RefCell::new(None),
+            index_enabled: false,
             art: Default::default(),
             hover: None,
             focus_preview: None,
@@ -246,6 +253,17 @@ impl Default for State {
     }
 }
 impl State {
+    pub(crate) fn set_book(&mut self, book: Book) {
+        self.book = book;
+        self.index_enabled = true;
+        *self.history_index.borrow_mut() = None;
+    }
+
+    pub(crate) fn set_names(&mut self, names: names::Names) {
+        self.names = names;
+        *self.history_index.borrow_mut() = None;
+    }
+
     fn avatar(&self, hero: Option<Hero>, size: f32) -> El {
         match hero.and_then(|h| self.portraits[h as usize].as_ref()) {
             Some(art) => el().size(size, size).radius(size / 2.).pixels(&art.face),
@@ -350,6 +368,7 @@ enum Button {
 const SIDEBAR_WIDTH: f32 = 300.;
 const DIVIDER_WIDTH: f32 = 1.;
 
+#[derive(Clone, Copy)]
 struct Style {
     dark: bool,
     ink: Color,
@@ -551,104 +570,80 @@ impl Style {
                     .on_press(move |s: &mut State| s.tab(cleared)),
             );
         }
-        let mut list = col().w_full().gap(2.);
+        enum SidebarRow {
+            Header {
+                key: String,
+                point_idx: usize,
+                run: history::Run,
+                open: bool,
+                count: usize,
+            },
+            Point {
+                point_idx: usize,
+                can_compare: bool,
+            },
+        }
+        let mut rows = Vec::with_capacity(history.groups.len() + visible.len());
         for group in &history.groups {
-            list = list.child(self.run_header(s, group));
+            rows.push(SidebarRow::Header {
+                key: format!("run-{}", group.points[0].id),
+                point_idx: group.indices[0],
+                run: group.run.clone(),
+                open: group.open,
+                count: group.points.len(),
+            });
             if !group.open {
                 continue;
             }
-            for p in &group.points {
-                let id = p.id.clone();
-                let pinned = s.baseline.as_ref() == Some(&id);
-                let chosen = if s.baseline.is_some() {
-                    id == s.selected && !pinned
-                } else {
-                    id == selected
-                };
-                let fg = if chosen {
-                    Color::srgb(0xffda91)
-                } else {
-                    self.ink
-                };
-                let muted = if chosen {
-                    Color::WHITE.alpha(0.86)
-                } else {
-                    self.secondary
-                };
-                let character = Hero::parse(&p.name).map(|(h, _)| h);
-                let shade = character.map_or(fg, |h| h.color(chosen || self.dark));
-                let item = row()
-                    .key(id.clone())
-                    .role("button")
-                    .focusable(true)
-                    .label(format!("{} · {}", hero(p), floor(p)))
-                    .w_full()
-                    .px(8.)
-                    .py(9.)
-                    .center_y()
-                    .gap(9.)
-                    .radius(7.)
-                    .fill(if chosen { self.selection } else { self.sidebar })
-                    .border(
-                        1.,
-                        if chosen {
-                            Color::srgb(0xffad5c).alpha(0.74)
-                        } else if pinned {
-                            self.gold
-                        } else {
-                            self.sidebar
-                        },
-                    )
-                    .hover(self.ink.alpha(0.07))
-                    .child(s.avatar(character, 43.));
-                let tag = s.book.tag(p);
-                let mut info = col()
-                    .grow(1.)
-                    .w(0.)
-                    .gap(4.)
-                    .child(
-                        row()
-                            .center_y()
-                            .w_full()
-                            .gap(4.)
-                            .child(
-                                line(checkpoint_title(p, &tag), 13., 650., fg)
-                                    .grow(1.)
-                                    .shrink()
-                                    .truncate_fade(),
-                            )
-                            .child(line(
-                                if pinned {
-                                    "From".into()
-                                } else if chosen && s.baseline.is_some() {
-                                    "To".into()
-                                } else {
-                                    format!("{} HP", p.state["current_health"])
-                                },
-                                12.,
-                                500.,
-                                fg,
-                            )),
-                    )
-                    .child(
-                        row()
-                            .w_full()
-                            .gap(6.)
-                            .center_y()
-                            .child(line(hero(p), 12., 650., shade).shrink().truncate_fade())
-                            .child(line(stage(p), 11.5, 400., muted)),
-                    );
-                let label = tag.label;
-                let item = notes::with_menu(item, id.clone(), label.is_empty(), id != group.oldest);
-                if !label.is_empty() {
-                    info = info.child(line(label, 12., 400., muted).w_full().truncate_fade())
-                }
-                list = list.child(
-                    item.child(info.child(line(p.when(), 11., 400., muted)))
-                        .on_press(move |s: &mut State| s.choose_endpoint(&id)),
-                );
+            for (&p, &point_idx) in group.points.iter().zip(&group.indices) {
+                rows.push(SidebarRow::Point {
+                    point_idx,
+                    can_compare: p.id.as_str() != group.oldest,
+                });
             }
         }
+        let rows = Rc::new(rows);
+        let key_rows = Rc::clone(&rows);
+        let build_rows = Rc::clone(&rows);
+        let style = *self;
+        let selected_id = selected.to_owned();
+        let list = col()
+            .key("sidebar-rows")
+            .w_full()
+            .gap(2.)
+            .growth(GrowthSpec::default())
+            .virtual_rows(
+                rows.len(),
+                66.,
+                move |s: &State, i| match &key_rows[i] {
+                    SidebarRow::Header { key, .. } => Cow::Owned(key.clone()),
+                    SidebarRow::Point { point_idx, .. } => {
+                        Cow::Borrowed(s.book.points[*point_idx].id.as_str())
+                    }
+                },
+                move |s: &State, i| match &build_rows[i] {
+                    SidebarRow::Header {
+                        point_idx,
+                        run,
+                        open,
+                        count,
+                        ..
+                    } => style.run_header_for(
+                        s,
+                        &s.book.points[*point_idx],
+                        run.clone(),
+                        *open,
+                        *count,
+                    ),
+                    SidebarRow::Point {
+                        point_idx,
+                        can_compare,
+                    } => {
+                        style.sidebar_row(s, &s.book.points[*point_idx], &selected_id, *can_compare)
+                    }
+                },
+            )
+            .virtual_keep_mounted_up_to(64);
         let mut controls = col()
             .px(12.)
             .gap(10.)
@@ -734,23 +729,22 @@ impl Style {
         {
             return left;
         }
-        let ids: Vec<_> = visible
+        let eligible_count = visible
             .iter()
             .filter(|p| {
-                s.cleared || {
-                    let tag = s.book.tag(p);
-                    tag.label.is_empty() && !tag.bookmarked && !tag.practice
-                }
+                s.cleared
+                    || s.book
+                        .tag_ref(p)
+                        .is_none_or(|t| t.label.is_empty() && !t.bookmarked && !t.practice)
             })
-            .map(|p| p.id.clone())
-            .collect();
-        if !ids.is_empty() && (s.cleared || ids.len() > 1) {
+            .count();
+        if eligible_count > 0 && (s.cleared || eligible_count > 1) {
             let delete = s.cleared;
-            let count = checkpoint_count(ids.len());
+            let count = checkpoint_count(eligible_count);
             let (key, title, kind, question) = if delete {
                 let notes = visible
                     .iter()
-                    .filter(|p| !s.book.tag(p).label.is_empty())
+                    .filter(|p| !s.book.label(p).is_empty())
                     .count();
                 let note_text = match notes {
                     0 => String::new(),
@@ -769,7 +763,7 @@ impl Style {
                 let mut question = format!(
                     "These {count} will move to Archived. You can return them to History at any time. Your game saves won’t change."
                 );
-                if ids.len() < visible.len() {
+                if eligible_count < visible.len() {
                     question.push_str(
                         " Practice checkpoints, bookmarks and notes will stay in History.",
                     );
@@ -783,9 +777,21 @@ impl Style {
             };
             let action = self.button(key, &title, kind, move |s| {
                 if !s.busy {
+                    let ids: Vec<_> = s
+                        .history()
+                        .visible
+                        .into_iter()
+                        .filter(|p| {
+                            s.cleared
+                                || s.book.tag_ref(p).is_none_or(|t| {
+                                    t.label.is_empty() && !t.bookmarked && !t.practice
+                                })
+                        })
+                        .map(|p| p.id.clone())
+                        .collect();
                     s.pending = Some(Confirmation {
                         question: question.clone(),
-                        ids: ids.clone(),
+                        ids,
                         delete,
                     });
                 }
@@ -793,6 +799,109 @@ impl Style {
             left = left.child(col().w_full().px(12.).pb(10.).child(action.w_full()));
         }
         left
+    }
+    fn sidebar_row(&self, s: &State, p: &Point, selected: &str, can_compare: bool) -> El {
+        let id = p.id.clone();
+        let pinned = s.baseline.as_deref() == Some(id.as_str());
+        let chosen = if s.baseline.is_some() {
+            id == s.selected && !pinned
+        } else {
+            id == selected
+        };
+        let fg = if chosen {
+            Color::srgb(0xffda91)
+        } else {
+            self.ink
+        };
+        let muted = if chosen {
+            Color::WHITE.alpha(0.86)
+        } else {
+            self.secondary
+        };
+        let character = Hero::parse(&p.name).map(|(h, _)| h);
+        let shade = character.map_or(fg, |h| h.color(chosen || self.dark));
+        let hero_name = hero(p);
+        let room_full = p.room();
+        let (room_base, room_stage) = room_full
+            .split_once(" · ")
+            .map_or((room_full.as_str(), "Room save"), |pair| pair);
+        let room_label = match room_base {
+            "TreasureRoomBoss" => "Boss treasure",
+            "NeowRoom" => "Neow",
+            "TrueVictoryRoom" => "Victory",
+            v => v,
+        };
+        let floor_label = format!("Floor {} · {room_label}", p.state["floor_num"]);
+        let tag = s.book.tag_ref(p);
+        let mut title = floor_label.clone();
+        if tag.is_some_and(|t| t.practice) {
+            title.insert_str(0, "Practice · ");
+        }
+        if tag.is_some_and(|t| t.bookmarked) {
+            title.insert_str(0, "★ ");
+        }
+        let item = row()
+            .key(id.clone())
+            .role("button")
+            .focusable(true)
+            .label(format!("{hero_name} · {floor_label}"))
+            .w_full()
+            .px(8.)
+            .py(9.)
+            .center_y()
+            .gap(9.)
+            .radius(7.)
+            .fill(if chosen { self.selection } else { self.sidebar })
+            .border(
+                1.,
+                if chosen {
+                    Color::srgb(0xffad5c).alpha(0.74)
+                } else if pinned {
+                    self.gold
+                } else {
+                    self.sidebar
+                },
+            )
+            .hover(self.ink.alpha(0.07))
+            .child(s.avatar(character, 43.));
+        let mut info = col()
+            .grow(1.)
+            .w(0.)
+            .gap(4.)
+            .child(
+                row()
+                    .center_y()
+                    .w_full()
+                    .gap(4.)
+                    .child(line(title, 13., 650., fg).grow(1.).shrink().truncate_fade())
+                    .child(line(
+                        if pinned {
+                            "From".into()
+                        } else if chosen && s.baseline.is_some() {
+                            "To".into()
+                        } else {
+                            format!("{} HP", p.state["current_health"])
+                        },
+                        12.,
+                        500.,
+                        fg,
+                    )),
+            )
+            .child(
+                row()
+                    .w_full()
+                    .gap(6.)
+                    .center_y()
+                    .child(line(hero_name, 12., 650., shade).shrink().truncate_fade())
+                    .child(line(room_stage, 11.5, 400., muted)),
+            );
+        let label = tag.map_or("", |t| t.label.as_str());
+        let item = notes::with_menu(item, id.clone(), label.is_empty(), can_compare);
+        if !label.is_empty() {
+            info = info.child(line(label, 12., 400., muted).w_full().truncate_fade())
+        }
+        item.child(info.child(line(p.when(), 11., 400., muted)))
+            .on_press(move |s: &mut State| s.choose_endpoint(&id))
     }
     fn section_header(&self, s: &State, title: &str, counts: Vec<(&'static str, usize)>) -> El {
         let mut header = row()
@@ -1345,7 +1454,7 @@ fn refresh_game(h: &rune::AppHandle<State>, game: Option<&Path>, generation: u64
         if !missing {
             s.art.tx = Some(art_tx)
         }
-        s.names = names;
+        s.set_names(names);
         s.portraits = portraits;
         s.monitor = None;
         s.hover = None;
@@ -1434,7 +1543,7 @@ fn main() {
             let book = store.book.clone();
             let warning = !store.warnings.is_empty();
             h.update(move |s, _| {
-                s.book = book;
+                s.set_book(book);
                 s.archive_warning = warning;
                 s.tx = Some(tx);
             });
@@ -1452,6 +1561,18 @@ fn main() {
                             Job::Note(id, text) => Some((id.clone(), text.clone())),
                             _ => None,
                         };
+                        let mutates_book = matches!(
+                            job,
+                            Job::Link(..)
+                                | Job::Collect(..)
+                                | Job::Bookmark(..)
+                                | Job::Practice(..)
+                                | Job::Note(..)
+                                | Job::Archive(..)
+                                | Job::Delete(..)
+                                | Job::Recover(..)
+                                | Job::Restore(..)
+                        );
                         let mut reply = Reply::default();
                         let result = job.apply(&mut store, &mut reply);
                         if let Some(health) = &mut reply.health {
@@ -1468,18 +1589,24 @@ fn main() {
                             last_scan = None;
                             last_success = None;
                         }
-                        let book = store.book.clone();
+                        let book = (mutates_book && result.is_ok()).then(|| store.book.clone());
                         h.update(move |s, tx| {
-                            let undo = if archived && result.is_ok() {
-                                book.points
+                            let undo = if archived
+                                && result.is_ok()
+                                && let Some(ref next_book) = book
+                            {
+                                next_book
+                                    .points
                                     .iter()
-                                    .filter(|p| book.tag(p).cleared && !s.book.tag(p).cleared)
+                                    .filter(|p| next_book.is_cleared(p) && !s.book.is_cleared(p))
                                     .map(|p| p.id.clone())
                                     .collect()
                             } else {
                                 Vec::new()
                             };
-                            s.book = book;
+                            if let Some(book) = book {
+                                s.set_book(book);
+                            }
                             if let Some((id, record)) = reply.record
                                 && let Some(page) = &mut s.journey
                                 && page.id == id
@@ -1531,12 +1658,15 @@ fn main() {
                         if msg.is_none() {
                             last_success = last_scan.clone();
                         }
-                        if last != msg || old != store.book.points.len() {
+                        let changed_points = old != store.book.points.len();
+                        if last != msg || changed_points {
                             last = msg.clone();
-                            let book = store.book.clone();
+                            let book = changed_points.then(|| store.book.clone());
                             h.update(move |s, _| {
                                 s.monitor = msg;
-                                s.book = book;
+                                if let Some(book) = book {
+                                    s.set_book(book);
+                                }
                             });
                         }
                     }
