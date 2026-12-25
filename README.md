@@ -51,7 +51,7 @@ Each successful checkpoint load creates a replay starting at that checkpoint. Se
 
 Select a capture from the attempt, open **Replays**, and choose **Link selected** under its starting point and load time. Add visits in play order. **Unlink selected** removes a link without changing the checkpoint. Only matching character, profile, seed, ascension and daily date are eligible, including archived captures and other collections. You can link a repeated capture to multiple attempts.
 
-**Compare to start** compares the last linked capture with the loaded checkpoint. **Compare attempts** compares the last linked captures of two consecutive attempts at the same start. These are observed outcomes, with no assumed intermediate route or victory. Deleting a starting checkpoint removes its replay history. Deleting a visit removes its links.
+**Compare to start** compares the last linked capture with the loaded checkpoint. **Compare attempts** compares the last linked captures of two consecutive attempts at the same start. Both compare the selected endpoints side by side, with no assumed intermediate route, progression or victory. Deleting a starting checkpoint removes its replay history. Deleting a visit removes its links.
 
 ### Share a Run or Export a Collection
 
@@ -87,11 +87,11 @@ The **Before restore** list includes original autosaves and backups. Campfire ch
 
 ### Archive and Delete Checkpoints
 
-**Archive checkpoint** moves an entry to **Archived**. Click **Undo** within five seconds or use **Return to history** later. Bulk archiving skips collapsed runs, bookmarks and checkpoints with notes. Archived files still take up disk space.
+**Archive checkpoint** moves an entry to **Archived**. Click **Undo** within five seconds or use **Return to history** later. Bulk archiving skips collapsed runs, practice checkpoints, bookmarks and checkpoints with notes. Archived files still take up disk space.
 
 **Delete X checkpoints** in Archived permanently removes matching checkpoints in expanded runs and their notes after confirmation. There’s no Undo. Game saves and recovery copies stay intact. Campfire remembers deleted IDs so unchanged autosaves don’t reappear. Explicitly importing another copy can bring a checkpoint back.
 
-**Open Campfire folder** opens the local data directory. It contains `Checkpoints`, `labels.json` for notes and archive state, and any recovery copies in `Before restore`. Timestamps are UTC. Campfire doesn’t sync this folder across devices.
+**Open Campfire folder** opens the local data directory. It contains `Checkpoints`, `labels.json` for notes, archive state, collections, bookmarks, practice marks and replay history, and any recovery copies in `Before restore`. Timestamps are UTC. Campfire doesn’t sync this folder across devices. Older versions such as 0.2.0 can read an updated archive, but saving any label, archive, bookmark or collection change in 0.2.0 rewrites `labels.json` and drops practice marks and replay history; back up `labels.json` before downgrading.
 
 ## Comparing Checkpoints
 

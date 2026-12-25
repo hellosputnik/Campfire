@@ -534,6 +534,119 @@ mod tests {
         assert!(rt.find("range-plot").is_none());
         assert_eq!(rt.state.baseline.as_deref(), Some("first"));
         assert_eq!(rt.state.selected, "new");
+        // Swapping sides keeps replay comparison mode without fabricating a route graph.
+        click(&mut rt, "swap-compare");
+        assert!(rt.find("compare-replay").is_some());
+        assert!(rt.find("range-plot").is_none());
+        assert_eq!(rt.state.baseline.as_deref(), Some("new"));
+        assert_eq!(rt.state.selected, "first");
+        click(&mut rt, "end-compare");
+        // Compare to start also suppresses the route graph.
+        click(&mut rt, "replays");
+        click(&mut rt, "start-prior-1");
+        assert!(rt.find("compare-replay").is_some());
+        assert!(rt.find("range-plot").is_none());
+        assert_eq!(rt.state.baseline.as_deref(), Some("prior"));
+        assert_eq!(rt.state.selected, "new");
+    }
+    #[test]
+    fn replay_same_endpoint_suppresses_attempt_compare_and_visit_jump_works() {
+        let mut rt = sized_fixture((840., 560.), true);
+        let root =
+            std::env::temp_dir().join(format!("campfire-replays-same-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let labels = json!({
+            "prior": {
+                "cleared": true,
+                "label": "",
+                "attempts": [
+                    {"started": "2026-01-01 10:00:00 UTC", "visits": ["new"]},
+                    {"started": "2026-01-01 11:00:00 UTC", "visits": ["new"]}
+                ]
+            }
+        });
+        std::fs::write(
+            root.join("labels.json"),
+            serde_json::to_vec(&labels).unwrap(),
+        )
+        .unwrap();
+        let mut store = crate::Store::open(root.clone(), None).unwrap();
+        store.book.points = rt.state.book.points.clone();
+        rt.state.book = store.book.clone();
+        drop(store);
+        std::fs::remove_dir_all(root).unwrap();
+        rt.frame(0.);
+        click(&mut rt, "replays");
+        assert!(rt.find("start-prior-1").is_some());
+        assert!(rt.find("previous-prior-1").is_none());
+        assert!(rt.overflow_warnings().is_empty());
+        // Jumping to the archived starting checkpoint switches tabs and selects it.
+        click(&mut rt, "root-prior");
+        assert!(rt.state.cleared);
+        assert_eq!(rt.state.selected, "prior");
+        assert!(rt.state.replay.is_none());
+    }
+    #[test]
+    fn practice_filtering_titles_menu_and_bulk_archive_protection() {
+        let mut rt = sized_fixture((840., 560.), true);
+        let root =
+            std::env::temp_dir().join(format!("campfire-ui-practice-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let mut store = crate::Store::open(root.clone(), None).unwrap();
+        store.book = rt.state.book.clone();
+        let mut third = store.book.points[0].clone();
+        third.id = "third".into();
+        third.state["floor_num"] = json!(8);
+        store.book.points.push(third);
+        store.practice("new", true).unwrap();
+        store.organize(&["new".into()], None, Some(true)).unwrap();
+        store.practice("other", true).unwrap();
+        store
+            .edit(&["other".into()], None, Some(true), false)
+            .unwrap();
+        rt.state.book = store.book.clone();
+        drop(store);
+        std::fs::remove_dir_all(root).unwrap();
+        assert_eq!(
+            crate::checkpoint_title(
+                &rt.state.book.points[0],
+                &rt.state.book.tag(&rt.state.book.points[0])
+            ),
+            "★ Practice · Floor 10 · Room"
+        );
+        let (tx, rx) = std::sync::mpsc::channel();
+        rt.state.tx = Some(tx);
+        rt.frame(0.);
+        // Clicking Practice only toggles practice and never triggers Preview or Restore.
+        click(&mut rt, "practice");
+        assert!(matches!(rx.try_recv(), Ok(Job::Practice(id, false)) if id == "new"));
+        assert!(rx.try_recv().is_err());
+        rt.state.busy = false;
+        // Bulk archive omits practice checkpoint "new" and warns that practice stays in History.
+        click(&mut rt, "clear-visible");
+        let pending = rt.state.pending.as_ref().unwrap();
+        assert!(!pending.delete);
+        assert_eq!(pending.ids, ["prior", "third"]);
+        assert!(pending.question.contains("Practice checkpoints"));
+        click(&mut rt, "cancel");
+        // Single archive button still targets the practice checkpoint explicitly.
+        click(&mut rt, "clear");
+        assert!(matches!(rx.try_recv(), Ok(Job::Archive(ids, false)) if ids == ["new"]));
+        rt.state.busy = false;
+        // is:practice finds archived practice checkpoints in Archived tab too.
+        click(&mut rt, "bin");
+        rt.state.query = rune::TextEdit::new("is:practice");
+        assert_eq!(rt.state.history().selected.unwrap().id, "other");
+        // File -> Show Practice resets tab, filter, comparison, and panels to History is:practice.
+        rt.state.filter = Some(Hero::Defect);
+        rt.state.start_comparison("other");
+        rt.state.show_practice();
+        assert!(!rt.state.cleared);
+        assert!(rt.state.filter.is_none());
+        assert!(rt.state.baseline.is_none());
+        assert_eq!(rt.state.query.text, "is:practice");
+        assert_eq!(rt.state.history().selected.unwrap().id, "new");
+        assert!(rx.try_recv().is_err());
     }
     #[test]
     fn health_browser_is_read_only_until_review() {
@@ -595,6 +708,19 @@ mod tests {
         rt.frame(0.1);
         assert!(
             matches!(rx.try_recv(),Ok(Job::Export(_,ids,campfire_core::share::Format::Summary)) if ids==["prior","new"])
+        );
+        rt.state.busy = false;
+        rt.update(|_, tx| tx.scroll_into_view("private-archive"));
+        rt.frame(0.1);
+        click(&mut rt, "private-archive");
+        rt.resolve_file_dialog(None).unwrap();
+        rt.frame(0.1);
+        assert!(rx.try_recv().is_err());
+        click(&mut rt, "private-archive");
+        rt.resolve_file_dialog(Some(std::env::temp_dir())).unwrap();
+        rt.frame(0.1);
+        assert!(
+            matches!(rx.try_recv(),Ok(Job::Export(_,ids,campfire_core::share::Format::Archive)) if ids==["prior","new"])
         );
     }
     #[test]

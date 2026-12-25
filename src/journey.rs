@@ -340,10 +340,7 @@ pub fn view(s: &State, t: &Style, page: &Page, width: f32) -> El {
         let revisit = number(p).is_some_and(|n| !seen.insert(n))
             && i > 0
             && number(points[i - 1]) != number(p);
-        let mut title = floor(p);
-        if tag.bookmarked {
-            title.insert_str(0, "★ ");
-        }
+        let mut title = crate::checkpoint_title(p, &tag);
         if revisit {
             title.push_str(" · Revisit");
         }

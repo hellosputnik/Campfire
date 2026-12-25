@@ -421,6 +421,32 @@ fn entry(s: &State, t: &Style, deck: bool, id: Option<&Item>, copies: usize, key
     cell(node)
 }
 
+fn change_label(
+    s: &State,
+    a: &Point,
+    b: &Point,
+    c: &Change,
+    t: &Style,
+) -> (&'static str, rune::Color) {
+    if matches!((&c.before,&c.after),(Some(x),Some(y)) if x.id==y.id) {
+        ("Saved value", t.gold)
+    } else if s.comparing_attempts || crate::history::Run::of(s, a) != crate::history::Run::of(s, b)
+    {
+        match (&c.before, &c.after) {
+            (None, _) => ("Extra in To", t.secondary),
+            (_, None) => ("Extra in From", t.secondary),
+            _ => ("Different rank", t.gold),
+        }
+    } else {
+        match (&c.before, &c.after) {
+            (None, _) => ("Added", t.upgrade),
+            (_, None) => ("Removed", t.health),
+            (Some(x), Some(y)) if rank(x) < rank(y) => ("Upgraded", t.gold),
+            _ => ("Lower rank", t.secondary),
+        }
+    }
+}
+
 fn section(s: &State, t: &Style, a: &Point, b: &Point, deck: bool) -> El {
     let name = if deck { "Deck" } else { "Relics" };
     let mut diff = changes(a, b, deck);
@@ -437,22 +463,7 @@ fn section(s: &State, t: &Style, a: &Point, b: &Point, deck: bool) -> El {
         return section.child(t.sub("No changes"));
     }
     for (i, c) in diff.iter().enumerate() {
-        let (label, ink) = if matches!((&c.before,&c.after),(Some(x),Some(y)) if x.id==y.id) {
-            ("Saved value", t.gold)
-        } else if crate::history::Run::of(s, a) != crate::history::Run::of(s, b) {
-            match (&c.before, &c.after) {
-                (None, _) => ("Extra in To", t.secondary),
-                (_, None) => ("Extra in From", t.secondary),
-                _ => ("Different rank", t.gold),
-            }
-        } else {
-            match (&c.before, &c.after) {
-                (None, _) => ("Added", t.upgrade),
-                (_, None) => ("Removed", t.health),
-                (Some(x), Some(y)) if rank(x) < rank(y) => ("Upgraded", t.gold),
-                _ => ("Lower rank", t.secondary),
-            }
-        };
+        let (label, ink) = change_label(s, a, b, c, t);
         let key = format!("diff-{name}-{i}");
         section = section.child(
             comparison_row()
@@ -595,5 +606,55 @@ mod tests {
         assert_eq!(changes(&b, &a, true)[2].before, diff[2].after);
         assert_eq!(changes(&a, &b, false).len(), 2);
         assert!(changes(&a, &a, true).is_empty());
+    }
+    #[test]
+    fn replay_comparison_uses_side_by_side_labels_in_same_collection() {
+        let a = Point {
+            id: "a".into(),
+            name: "IRONCLAD.autosave".into(),
+            date: 1.,
+            digest: String::new(),
+            state: json!({
+                "seed": 1,
+                "cards": [
+                    {"id": "Bash"},
+                    {"id": "Strike_R"},
+                    {"id": "Genetic Algorithm", "misc": 3}
+                ]
+            }),
+        };
+        let b = Point {
+            id: "b".into(),
+            name: "IRONCLAD.autosave".into(),
+            date: 2.,
+            digest: String::new(),
+            state: json!({
+                "seed": 1,
+                "cards": [
+                    {"id": "Bash", "upgrades": 1},
+                    {"id": "Inflame"},
+                    {"id": "Genetic Algorithm", "misc": 7}
+                ]
+            }),
+        };
+        let mut s = State::default();
+        let t = Style::new(true);
+        let diff = changes(&a, &b, true);
+        let labels = |s: &State| {
+            diff.iter()
+                .map(|c| change_label(s, &a, &b, c, &t).0)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(labels(&s), ["Upgraded", "Saved value", "Added", "Removed"]);
+        s.comparing_attempts = true;
+        assert_eq!(
+            labels(&s),
+            [
+                "Different rank",
+                "Saved value",
+                "Extra in To",
+                "Extra in From"
+            ]
+        );
     }
 }

@@ -955,6 +955,113 @@ mod tests {
         Ok(())
     }
     #[test]
+    fn upgrade_v020_fixture_preserves_metadata_and_practice_protection() -> Result<()> {
+        let t = temp();
+        let dir = t.0.join("Checkpoints");
+        fs::create_dir_all(&dir)?;
+        let make = |raw: &[u8], date: f64, floor: i64| {
+            let name = "1_WATCHER.autosave".to_owned();
+            let digest = hash(raw);
+            Point {
+                id: format!("{name}-{digest}"),
+                name,
+                digest,
+                date,
+                state: serde_json::json!({
+                    "seed": 424242,
+                    "ascension_level": 20,
+                    "floor_num": floor,
+                    "current_health": 60,
+                    "max_health": 72,
+                    "gold": 120,
+                    "cards": [{"id": "Strike_P"}],
+                    "relics": ["PureWater"]
+                }),
+            }
+        };
+        let bookmarked = make(b"v020-bookmarked", 10., 5);
+        let archived = make(b"v020-archived", 20., 8);
+        let plain = make(b"v020-plain", 30., 11);
+        let deleted = make(b"v020-deleted", 40., 14);
+        for (p, raw) in [
+            (&bookmarked, b"v020-bookmarked".as_slice()),
+            (&archived, b"v020-archived".as_slice()),
+            (&plain, b"v020-plain".as_slice()),
+        ] {
+            fs::write(dir.join(format!("{}.save", p.id)), raw)?;
+            fs::write(dir.join(format!("{}.json", p.id)), serde_json::to_vec(p)?)?;
+        }
+        // Stray deleted save file from an interrupted v0.2.0 delete should still be cleaned up.
+        let stray = dir.join(format!("{}.save", deleted.id));
+        fs::write(&stray, b"v020-deleted")?;
+        // Exact published v0.2.0 Tag JSON (no practice or attempts fields).
+        fs::write(
+            t.0.join("labels.json"),
+            serde_json::to_vec_pretty(&serde_json::json!({
+                (bookmarked.id.clone()): {
+                    "label": "Boss prep",
+                    "cleared": false,
+                    "collection": "Act 2",
+                    "bookmarked": true
+                },
+                (archived.id.clone()): {
+                    "label": "Old branch",
+                    "cleared": true,
+                    "collection": "Act 2"
+                },
+                (deleted.id.clone()): {
+                    "label": "",
+                    "cleared": false,
+                    "deleted": true
+                }
+            }))?,
+        )?;
+        let mut store = Store::open(t.0.clone(), None)?;
+        assert!(store.warnings.is_empty());
+        assert!(!stray.exists());
+        assert_eq!(store.book.points.len(), 3);
+        let tag = store.book.tag(&bookmarked);
+        assert_eq!(tag.label, "Boss prep");
+        assert!(!tag.cleared && tag.bookmarked && !tag.practice);
+        assert_eq!(tag.collection, "Act 2");
+        assert!(store.book.attempts(&bookmarked).is_empty());
+        let archived_tag = store.book.tag(&archived);
+        assert!(archived_tag.cleared && archived_tag.label == "Old branch");
+        assert_eq!(archived_tag.collection, "Act 2");
+        // Practice is independent of bookmarks and notes, and protects against bulk archiving.
+        store.practice(&bookmarked.id, true)?;
+        store.practice(&plain.id, true)?;
+        assert_eq!(
+            store.edit(
+                &[bookmarked.id.clone(), plain.id.clone()],
+                None,
+                Some(true),
+                true
+            )?,
+            0
+        );
+        // Single checkpoint archive (protect=false) still works on a practice checkpoint.
+        assert_eq!(
+            store.edit(std::slice::from_ref(&plain.id), None, Some(true), false)?,
+            1
+        );
+        assert!(store.book.tag(&plain).cleared && store.book.tag(&plain).practice);
+        store.practice(&bookmarked.id, false)?;
+        let tag = store.book.tag(&bookmarked);
+        assert!(
+            !tag.practice
+                && tag.bookmarked
+                && tag.label == "Boss prep"
+                && tag.collection == "Act 2"
+        );
+        drop(store);
+        let store = Store::open(t.0.clone(), None)?;
+        assert!(store.warnings.is_empty());
+        assert!(store.book.tag(&plain).practice && store.book.tag(&plain).cleared);
+        assert!(store.book.tag(&bookmarked).bookmarked && !store.book.tag(&bookmarked).practice);
+        Ok(())
+    }
+    #[test]
     fn mixed_archive_and_damaged_labels() -> Result<()> {
         let t = temp();
         let dir = t.0.join("Checkpoints");

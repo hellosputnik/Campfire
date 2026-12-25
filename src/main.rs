@@ -279,6 +279,24 @@ impl State {
         self.select("");
         self.query.clear()
     }
+    fn show_practice(&mut self) {
+        if self.note.is_none() && !self.busy {
+            self.end_comparison();
+            self.tab(false);
+            self.filter = None;
+            self.query = TextEdit::new("is:practice");
+        }
+    }
+}
+fn checkpoint_title(p: &Point, tag: &campfire_core::Tag) -> String {
+    let mut title = floor(p);
+    if tag.practice {
+        title.insert_str(0, "Practice · ");
+    }
+    if tag.bookmarked {
+        title.insert_str(0, "★ ");
+    }
+    title
 }
 fn hero(p: &Point) -> String {
     match Hero::parse(&p.name) {
@@ -583,6 +601,7 @@ impl Style {
                     )
                     .hover(self.ink.alpha(0.07))
                     .child(s.avatar(character, 43.));
+                let tag = s.book.tag(p);
                 let mut info = col()
                     .grow(1.)
                     .w(0.)
@@ -593,21 +612,10 @@ impl Style {
                             .w_full()
                             .gap(4.)
                             .child(
-                                line(
-                                    if s.book.tag(p).practice {
-                                        format!("Practice · {}", floor(p))
-                                    } else if s.book.tag(p).bookmarked {
-                                        format!("★ {}", floor(p))
-                                    } else {
-                                        floor(p)
-                                    },
-                                    13.,
-                                    650.,
-                                    fg,
-                                )
-                                .grow(1.)
-                                .shrink()
-                                .truncate_fade(),
+                                line(checkpoint_title(p, &tag), 13., 650., fg)
+                                    .grow(1.)
+                                    .shrink()
+                                    .truncate_fade(),
                             )
                             .child(line(
                                 if pinned {
@@ -630,7 +638,7 @@ impl Style {
                             .child(line(hero(p), 12., 650., shade).shrink().truncate_fade())
                             .child(line(stage(p), 11.5, 400., muted)),
                     );
-                let label = s.book.tag(p).label;
+                let label = tag.label;
                 let item = notes::with_menu(item, id.clone(), label.is_empty(), id != group.oldest);
                 if !label.is_empty() {
                     info = info.child(line(label, 12., 400., muted).w_full().truncate_fade())
@@ -1399,12 +1407,7 @@ fn main() {
     );
     let app = app.menu_item(
         rune::MenuItem::new("Show Practice", |s: &mut State, _: &mut rune::Tx| {
-            if s.note.is_none() && !s.busy {
-                s.end_comparison();
-                s.tab(false);
-                s.filter = None;
-                s.query = TextEdit::new("is:practice");
-            }
+            s.show_practice();
         })
         .id("show-practice")
         .menu("File"),

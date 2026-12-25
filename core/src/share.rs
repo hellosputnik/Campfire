@@ -189,14 +189,18 @@ impl Store {
                     create(dir.join("timeline.csv"), csv(&points).as_bytes())?;
                 }
                 Format::Archive => {
+                    let source = self.root.join("Checkpoints");
+                    ensure!(
+                        fs::symlink_metadata(&source)?.is_dir(),
+                        "Invalid checkpoint directory"
+                    );
                     let checkpoints = dir.join("Checkpoints");
                     fs::create_dir(&checkpoints)?;
                     let mut labels = BTreeMap::new();
                     for p in points {
                         ensure!(valid_id(&p.id), "Invalid checkpoint ID");
                         let file = format!("{}.save", p.id);
-                        let bytes = prior(&self.root.join("Checkpoints").join(&file))?
-                            .context("Missing save")?;
+                        let bytes = prior(&source.join(&file))?.context("Missing save")?;
                         p.verify(&bytes)?;
                         create(checkpoints.join(file), &bytes)?;
                         create(
@@ -279,6 +283,211 @@ mod tests {
         )?;
         assert!(store.export(&temp.0, &ids, Format::Archive).is_err());
         assert!(!temp.0.join("Campfire Private Archive 2").exists());
+        Ok(())
+    }
+    #[test]
+    fn summary_privacy_csv_correctness_and_portable_archive_integrity() -> Result<()> {
+        let temp = crate::tests::temp();
+        let archive_dir = temp.0.join("secret-archive-path");
+        let export_parent = temp.0.join("secret-export-path");
+        fs::create_dir(&export_parent)?;
+        let mut store = Store::open(archive_dir.clone(), None)?;
+        let seed: i64 = -9876543210123;
+        let make = |raw: &[u8], date: f64, state: Value| {
+            let name = "2_THE_SILENT.autosave";
+            let digest = hash(raw);
+            Point {
+                id: format!("{name}-{digest}"),
+                name: name.into(),
+                date,
+                digest,
+                state,
+            }
+        };
+        let p1 = make(
+            b"silent-f0",
+            100.,
+            serde_json::json!({
+                "seed": seed, "ascension_level": 20, "floor_num": 0,
+                "current_room": "com.megacrit.cardcrawl.rooms.NeowRoom",
+                "current_health": 70, "max_health": 70, "gold": 99,
+                "cards": [{"id": "Strike_G"}, {"id": "Neutralize"}],
+                "relics": ["Ring of the Snake"]
+            }),
+        );
+        let p2 = make(
+            b"silent-f6",
+            200.,
+            serde_json::json!({
+                "seed": seed, "ascension_level": 20, "floor_num": 6,
+                "current_room": "com.megacrit.cardcrawl.rooms.MonsterRoomElite",
+                "current_health": 42, "max_health": 70, "gold": 185,
+                "cards": [{"id": "Strike_G"}, {"id": "Neutralize"}, {"id": "Footwork"}],
+                "relics": ["Ring of the Snake", "Anchor"]
+            }),
+        );
+        let p3 = make(
+            b"silent-f16",
+            300.,
+            serde_json::json!({
+                "seed": seed, "ascension_level": 20, "floor_num": 16,
+                "current_room": "=HYPERLINK(\"http://evil\",\"secret\")",
+                "current_health": 55, "max_health": 70, "gold": "not-a-number",
+                "cards": [{"id": "SecretCard"}],
+                "relics": ["SecretRelic"]
+            }),
+        );
+        let outside = make(
+            b"silent-other-col",
+            400.,
+            serde_json::json!({
+                "seed": seed, "ascension_level": 20, "floor_num": 20,
+                "current_room": "com.megacrit.cardcrawl.rooms.ShopRoom",
+                "current_health": 50, "max_health": 70, "gold": 300,
+                "cards": [], "relics": []
+            }),
+        );
+        for (p, raw) in [
+            (&p1, b"silent-f0".as_slice()),
+            (&p2, b"silent-f6".as_slice()),
+            (&p3, b"silent-f16".as_slice()),
+            (&outside, b"silent-other-col".as_slice()),
+        ] {
+            store.persist(p, raw)?;
+            store.book.points.push(p.clone());
+        }
+        store.sort();
+        let group = vec![p1.id.clone(), p2.id.clone(), p3.id.clone()];
+        store.organize(&group, Some("Secret Collection"), None)?;
+        store.organize(std::slice::from_ref(&p1.id), None, Some(true))?;
+        store.practice(&p1.id, true)?;
+        store.edit(
+            std::slice::from_ref(&p2.id),
+            Some("Private boss note"),
+            Some(true),
+            false,
+        )?;
+        store.organize(
+            std::slice::from_ref(&outside.id),
+            Some("Other Branch"),
+            None,
+        )?;
+        // Record a replay start on p1 linking both an in-group capture (p2) and an out-of-group capture.
+        let mut tags = store.book.tags.clone();
+        tags.entry(p1.id.clone())
+            .or_default()
+            .attempts
+            .push(Attempt {
+                started: "2026-12-24 12:00:00 UTC".into(),
+                visits: vec![p2.id.clone(), outside.id.clone()],
+            });
+        store.save_tags(tags)?;
+
+        // Reject mixed collections, duplicate IDs, and relative paths.
+        assert!(
+            store
+                .export(
+                    &export_parent,
+                    &[p1.id.clone(), outside.id.clone()],
+                    Format::Summary
+                )
+                .is_err()
+        );
+        assert!(
+            store
+                .export(
+                    &export_parent,
+                    &[p1.id.clone(), p1.id.clone()],
+                    Format::Summary
+                )
+                .is_err()
+        );
+        assert!(
+            store
+                .export(Path::new("relative"), &group, Format::Summary)
+                .is_err()
+        );
+
+        let summary_dir = store.export(&export_parent, &group, Format::Summary)?;
+        let summary_text = fs::read_to_string(summary_dir.join("summary.txt"))?;
+        let csv_text = fs::read_to_string(summary_dir.join("timeline.csv"))?;
+        assert!(summary_text.contains("Campfire · Silent · Ascension 20"));
+        assert!(
+            summary_text
+                .contains("3 captures across 3 observed floors, including archived captures.")
+        );
+        assert!(summary_text.contains("Largest HP drop between captures: 28, ending on floor 6."));
+        assert!(summary_text.contains("0 Neow → 6 Elite → 16 Unknown"));
+        let expected_csv = concat!(
+            "capture,floor,room,hp,max_hp,gold,cards,relics\n",
+            "1,0,Neow,70,70,99,2,1\n",
+            "2,6,Elite,42,70,185,3,2\n",
+            "3,16,Unknown,55,70,,1,1\n",
+        );
+        assert_eq!(csv_text, expected_csv);
+        let seed_code = p1.seed();
+        let when_p1 = p1.when();
+        for output in [&summary_text, &csv_text] {
+            for private in [
+                "Private boss note",
+                "Secret Collection",
+                "secret-archive-path",
+                "secret-export-path",
+                "2_THE_SILENT",
+                "Profile 2",
+                "-9876543210123",
+                &seed_code,
+                &p1.id,
+                &p1.digest,
+                &when_p1,
+                "Strike_G",
+                "SecretCard",
+                "SecretRelic",
+                "=HYPERLINK",
+                "evil",
+            ] {
+                assert!(!output.contains(private), "leaked {private} in:\n{output}");
+            }
+        }
+
+        // Portable private archive preserves in-group metadata/links and prunes out-of-group links.
+        let portable = store.export(&export_parent, &group, Format::Archive)?;
+        let reopened = Store::open(portable.clone(), None)?;
+        assert!(reopened.warnings.is_empty());
+        assert_eq!(reopened.book.points.len(), 3);
+        let tag1 = reopened.book.tag(&p1);
+        assert!(tag1.bookmarked && tag1.practice && tag1.collection == "Secret Collection");
+        assert_eq!(reopened.book.attempts(&p1).len(), 1);
+        assert_eq!(reopened.book.attempts(&p1)[0].visits, [p2.id.clone()]);
+        let tag2 = reopened.book.tag(&p2);
+        assert!(tag2.cleared && tag2.label == "Private boss note");
+        drop(reopened);
+
+        // CLI-style import from exported Checkpoints merges saves without merging labels and skips duplicates.
+        let mut merged = Store::open(temp.0.join("merged"), None)?;
+        assert_eq!(merged.import(&portable.join("Checkpoints"))?, 3);
+        assert_eq!(merged.import(&portable.join("Checkpoints"))?, 0);
+        assert!(merged.book.tag(&p1).label.is_empty() && !merged.book.tag(&p1).practice);
+        assert!(merged.book.attempts(&p1).is_empty());
+
+        // Tampering with an exported save is detected on reopen.
+        fs::write(
+            portable.join("Checkpoints").join(format!("{}.save", p3.id)),
+            b"tampered",
+        )?;
+        let damaged = Store::open(portable, None)?;
+        assert_eq!(damaged.book.points.len(), 2);
+        assert_eq!(damaged.warnings.len(), 1);
+
+        // Read-only source archive refuses private archive export.
+        drop(store);
+        fs::write(archive_dir.join("labels.json"), b"{")?;
+        let readonly = Store::open(archive_dir, None)?;
+        assert!(
+            readonly
+                .export(&export_parent, &group, Format::Archive)
+                .is_err()
+        );
         Ok(())
     }
 }

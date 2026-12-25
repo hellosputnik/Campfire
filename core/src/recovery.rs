@@ -293,6 +293,132 @@ mod tests {
         Ok(())
     }
     #[test]
+    fn failed_restores_and_recovery_copies_skip_replays_and_links_validate_settings() -> Result<()>
+    {
+        let temp = crate::tests::temp();
+        let root = &temp.0;
+        let saves = root.join("saves");
+        fs::create_dir(&saves)?;
+        fs::write(saves.join("WATCHER.autosave"), b"initial-live")?;
+        let mut store = Store::open(root.clone(), root.clone())?;
+        let make = |name: &str, raw: &[u8], seed: i64, asc: i64, daily: i64, floor: i64| Point {
+            name: name.into(),
+            id: format!("{name}-{}", hash(raw)),
+            date: floor as f64,
+            digest: hash(raw),
+            state: serde_json::json!({
+                "seed": seed,
+                "ascension_level": asc,
+                "daily_date": daily,
+                "floor_num": floor,
+                "cards": []
+            }),
+        };
+        let start = make("WATCHER.autosave", b"start", 99, 10, 0, 5);
+        let archived_visit = make("WATCHER.autosave", b"visit-arch", 99, 10, 0, 9);
+        let other_col_visit = make("WATCHER.autosave", b"visit-col", 99, 10, 0, 12);
+        let diff_profile = make("1_WATCHER.autosave", b"diff-prof", 99, 10, 0, 9);
+        let diff_asc = make("WATCHER.autosave", b"diff-asc", 99, 11, 0, 9);
+        let diff_daily = make("WATCHER.autosave", b"diff-daily", 99, 10, 20261224, 9);
+        for (p, raw) in [
+            (&start, b"start".as_slice()),
+            (&archived_visit, b"visit-arch".as_slice()),
+            (&other_col_visit, b"visit-col".as_slice()),
+            (&diff_profile, b"diff-prof".as_slice()),
+            (&diff_asc, b"diff-asc".as_slice()),
+            (&diff_daily, b"diff-daily".as_slice()),
+        ] {
+            store.persist(p, raw)?;
+            store.book.points.push(p.clone());
+        }
+        store.edit(
+            std::slice::from_ref(&archived_visit.id),
+            None,
+            Some(true),
+            false,
+        )?;
+        store.organize(
+            std::slice::from_ref(&other_col_visit.id),
+            Some("Branch B"),
+            None,
+        )?;
+        // Failed restore when destination changes after preview records no replay start.
+        let plan = store.preview_with(Source::Checkpoint(start.id.clone()), |_| {
+            Ok(start.state.clone())
+        })?;
+        fs::write(saves.join("WATCHER.autosave"), b"changed-externally")?;
+        assert!(store.load_and_record(&plan, || Ok(())).is_err());
+        assert!(store.book.attempts(&start).is_empty());
+        // Failed restore due to unresolved recovery marker records no replay start.
+        let plan = store.preview_with(Source::Checkpoint(start.id.clone()), |_| {
+            Ok(start.state.clone())
+        })?;
+        let pending_dir = root.join("Before restore/unfinished");
+        fs::create_dir_all(&pending_dir)?;
+        let marker = pending_dir.join(PENDING);
+        fs::write(&marker, b"{}")?;
+        assert!(store.load_and_record(&plan, || Ok(())).is_err());
+        assert!(store.book.attempts(&start).is_empty());
+        fs::remove_dir_all(&pending_dir)?;
+        // Two successful checkpoint restores create two replay attempts.
+        for _ in 0..2 {
+            let plan = store.preview_with(Source::Checkpoint(start.id.clone()), |_| {
+                Ok(start.state.clone())
+            })?;
+            store.load_and_record(&plan, || Ok(()))?;
+        }
+        assert_eq!(store.book.attempts(&start).len(), 2);
+        // Loading a recovery copy succeeds without adding a replay start.
+        let mut warnings = vec![];
+        let copy = store.copies(&mut warnings)?.pop().unwrap();
+        assert!(copy.verified);
+        let copy_plan = store.preview_with(Source::Copy(copy), |_| Ok(start.state.clone()))?;
+        store.load_and_record(&copy_plan, || Ok(()))?;
+        assert_eq!(store.book.attempts(&start).len(), 2);
+        // Reject self-link, mismatched profile/ascension/daily_date, and invalid attempt index.
+        for bad in [&start.id, &diff_profile.id, &diff_asc.id, &diff_daily.id] {
+            assert!(store.link_visit(&start.id, 0, bad, true).is_err());
+        }
+        assert!(
+            store
+                .link_visit(&start.id, 2, &archived_visit.id, true)
+                .is_err()
+        );
+        // Allow linking archived captures and other collections with matching settings in order,
+        // and allow linking a repeated capture across multiple attempts.
+        store.link_visit(&start.id, 0, &archived_visit.id, true)?;
+        store.link_visit(&start.id, 0, &other_col_visit.id, true)?;
+        store.link_visit(&start.id, 1, &archived_visit.id, true)?;
+        assert_eq!(
+            store.book.attempts(&start)[0].visits,
+            [archived_visit.id.clone(), other_col_visit.id.clone()]
+        );
+        // Unlinking leaves the checkpoint and its collection intact.
+        store.link_visit(&start.id, 0, &other_col_visit.id, false)?;
+        assert_eq!(
+            store.book.attempts(&start)[0].visits,
+            [archived_visit.id.clone()]
+        );
+        assert_eq!(store.book.collection(&other_col_visit), "Branch B");
+        drop(store);
+        let mut store = Store::open(root.clone(), None)?;
+        assert_eq!(store.book.attempts(&start).len(), 2);
+        assert_eq!(
+            store.book.attempts(&start)[0].visits,
+            [archived_visit.id.clone()]
+        );
+        assert_eq!(
+            store.book.attempts(&start)[1].visits,
+            [archived_visit.id.clone()]
+        );
+        // Deleting a starting checkpoint removes its replay history while keeping visits intact.
+        store.edit(std::slice::from_ref(&start.id), None, Some(true), false)?;
+        store.delete_archived(std::slice::from_ref(&start.id))?;
+        assert!(store.book.attempts(&start).is_empty());
+        assert!(store.book.points.iter().any(|p| p.id == archived_visit.id));
+        Ok(())
+    }
+    #[test]
     fn preview_rechecks_both_targets_and_recovers_verified_copy() -> Result<()> {
         let temp = crate::tests::temp();
         let root = &temp.0;
