@@ -16,8 +16,8 @@ cat > "$bundle/Info.plist" <<'PLIST'
 <key>CFBundleIconFile</key><string>Campfire.icns</string>
 <key>CFBundleIdentifier</key><string>local.campfire.checkpoints</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleVersion</key><string>2</string>
-<key>CFBundleShortVersionString</key><string>0.1.0</string>
+<key>CFBundleVersion</key><string>3</string>
+<key>CFBundleShortVersionString</key><string>0.1.1</string>
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 PLIST
