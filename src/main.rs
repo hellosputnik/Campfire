@@ -277,18 +277,25 @@ impl State {
     }
 
     fn send(&mut self, j: Job) {
+        let opening_health = matches!(j, Job::Health);
         if !self.busy && self.tx.as_ref().is_some_and(|tx| tx.send(j).is_ok()) {
+            if opening_health {
+                self.clear_preview();
+            }
             self.busy = true;
             self.toast = None;
         }
+    }
+    pub fn clear_preview(&mut self) {
+        self.hover = None;
+        self.focus_preview = None;
     }
     fn select(&mut self, id: &str) {
         self.replay = None;
         self.health = None;
         self.plan = None;
         self.journey = None;
-        self.hover = None;
-        self.focus_preview = None;
+        self.clear_preview();
         self.note = None;
         self.note_error = None;
         self.filters = Default::default();
@@ -309,6 +316,10 @@ impl State {
             self.filter = None;
             self.query = TextEdit::new("is:practice");
         }
+    }
+    fn set_about(&mut self, open: bool) {
+        self.clear_preview();
+        self.about = open;
     }
     fn open_capture_recovery(&mut self) {
         if self.plan.is_none()
@@ -510,6 +521,7 @@ impl Style {
                         ))
                         .on_press(|s: &mut State| {
                             s.pending = None;
+                            s.clear_preview();
                             s.choosing_hero = !s.choosing_hero
                         }),
                 ),
@@ -707,7 +719,8 @@ impl Style {
                     );
                 picker = picker.child(
                     graph::toggle(self, key, &label, s.compare_from == from, move |s| {
-                        s.compare_from = from
+                        s.compare_from = from;
+                        s.clear_preview();
                     })
                     .grow(1.)
                     .w(0.),
@@ -804,6 +817,7 @@ impl Style {
                         })
                         .map(|p| p.id.clone())
                         .collect();
+                    s.clear_preview();
                     s.pending = Some(Confirmation {
                         question: question.clone(),
                         ids,
@@ -1018,7 +1032,7 @@ impl Style {
                             .wrap_anywhere(),
                     );
                 if let Some(info) = info {
-                    item = preview::target(item, format!("relic-{i}-{id}"), info.clone());
+                    item = preview::target(s, item, format!("relic-{i}-{id}"), info.clone());
                 }
                 missing = missing.child(item);
                 continue;
@@ -1031,6 +1045,7 @@ impl Style {
                 .hover(self.ink.alpha(0.09))
                 .child(el().size(42., 42.).pixels(img));
             strip = strip.child(preview::target(
+                s,
                 item,
                 format!("relic-{i}-{id}"),
                 info.clone(),
@@ -1122,6 +1137,7 @@ impl Style {
             .scroll(ScrollSpec {
                 stick_bottom: false,
             })
+            .on_scroll_offset_state(preview::on_scroll)
             .child(content)
     }
 }
@@ -1203,7 +1219,8 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     let detail = if let Some(plan) = &s.plan {
         footer = footer
             .child(t.button("cancel-load", "Cancel", Button::Secondary, |s| {
-                s.plan = None
+                s.plan = None;
+                s.clear_preview();
             }))
             .child(t.button(
                 "confirm-load",
@@ -1213,6 +1230,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                     if !s.busy
                         && let Some(plan) = s.plan.take()
                     {
+                        s.clear_preview();
                         s.send(Job::Restore(Box::new(plan)));
                     }
                 },
@@ -1220,7 +1238,8 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         restore::preview(&t, plan)
     } else if let Some(health) = &s.health {
         footer = footer.child(t.button("close-health", "Done", Button::Secondary, |s| {
-            s.health = None
+            s.health = None;
+            s.clear_preview();
         }));
         restore::browser(s, &t, health)
     } else if let Some(id) = &s.replay {
@@ -1228,16 +1247,20 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             "close-replay",
             "Back to checkpoint",
             Button::Secondary,
-            |s| s.replay = None,
+            |s| {
+                s.replay = None;
+                s.clear_preview();
+            },
         ));
         replay::view(s, &t, id)
     } else if let Some(page) = &s.journey {
-        footer = footer.child(t.button(
-            "close-run",
-            "Back to checkpoint",
-            Button::Secondary,
-            |s| s.journey = None,
-        ));
+        footer =
+            footer.child(
+                t.button("close-run", "Back to checkpoint", Button::Secondary, |s| {
+                    s.journey = None;
+                    s.clear_preview();
+                }),
+            );
         journey::view(
             s,
             &t,
@@ -1260,12 +1283,16 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             .child(
                 row()
                     .gap(10.)
-                    .child(t.button("cancel", "Cancel", Button::Secondary, |s| s.pending = None))
+                    .child(t.button("cancel", "Cancel", Button::Secondary, |s| {
+                        s.pending = None;
+                        s.clear_preview();
+                    }))
                     .child(t.button("confirm", &action, kind, |s| {
                         if !s.busy
                             && let Some(pending) = s.pending.take()
                             && pending.delete == s.cleared
                         {
+                            s.clear_preview();
                             s.send(if pending.delete {
                                 Job::Delete(pending.ids)
                             } else {
@@ -1394,6 +1421,11 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         .w_full()
         .h_full()
         .fill(t.bg)
+        .on_window_focus(|s: &mut State, focused, _| {
+            if !focused {
+                s.clear_preview();
+            }
+        })
         .child(top)
         .child(t.divider());
     if s.missing_game {
@@ -1470,8 +1502,7 @@ fn refresh_game(h: &rune::AppHandle<State>, game: Option<&Path>, generation: u64
         s.set_names(names);
         s.portraits = portraits;
         s.monitor = None;
-        s.hover = None;
-        s.focus_preview = None;
+        s.clear_preview();
     });
     let Some(game) = game else { return };
     let jar = game.join("desktop-1.0.jar");
@@ -1504,14 +1535,14 @@ fn about_menu_item() -> rune::MenuItem<State> {
     #[cfg(target_os = "macos")]
     {
         rune::MenuItem::about("About Campfire", |s: &mut State, _| {
-            s.about = true;
+            s.set_about(true);
         })
         .id("about-campfire")
     }
     #[cfg(not(target_os = "macos"))]
     {
         rune::MenuItem::new("About Campfire", |s: &mut State, _| {
-            s.about = true;
+            s.set_about(true);
         })
         .id("about-campfire")
         .menu("Help")
@@ -1672,9 +1703,11 @@ fn main() {
                             }
                             toast::show(s, tx, result, undo);
                             if let Some(plan) = reply.plan {
+                                s.clear_preview();
                                 s.plan = Some(plan);
                             }
                             if let Some(health) = reply.health {
+                                s.clear_preview();
                                 s.health = Some(health);
                             }
                             s.busy = false;

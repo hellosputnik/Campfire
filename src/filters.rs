@@ -87,8 +87,7 @@ impl Style {
                     Some(tier)
                 };
                 f.hover = None;
-                s.hover = None;
-                s.focus_preview = None;
+                s.clear_preview();
             })
     }
 }

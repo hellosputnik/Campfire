@@ -68,7 +68,7 @@ pub fn dialog_for(t: &Style, build_version: &str, package_version: &str) -> El {
         .key("about-dialog")
         .role("dialog")
         .label("About Campfire")
-        .modal(true, |s: &mut State| s.about = false)
+        .modal(true, |s: &mut State| s.set_about(false))
         .w(380.)
         .padding(22.)
         .gap(12.)
@@ -114,7 +114,7 @@ pub fn dialog_for(t: &Style, build_version: &str, package_version: &str) -> El {
             "close-about",
             "Close",
             Button::Primary,
-            |s| s.about = false,
+            |s| s.set_about(false),
         )));
     el().absolute(0., 0.)
         .w_full()

@@ -17,11 +17,19 @@ pub struct Art {
     pub images: HashMap<String, Pixels>,
     cards: VecDeque<String>,
     visible: RefCell<HashSet<String>>,
+    targets: RefCell<HashSet<String>>,
 }
 impl Art {
     // Protect the entire displayed deck, even when it exceeds the hover cache.
     pub fn begin_frame(&self) {
         self.visible.borrow_mut().clear();
+        self.targets.borrow_mut().clear();
+    }
+    pub fn register_target(&self, key: &str) {
+        self.targets.borrow_mut().insert(key.into());
+    }
+    pub fn has_target(&self, key: &str) -> bool {
+        self.targets.borrow().contains(key)
     }
     pub fn insert(&mut self, path: String, image: Pixels) {
         if path.starts_with("images/1024Portraits/") && !self.images.contains_key(&path) {
@@ -381,33 +389,96 @@ impl Relic {
     }
 }
 
-pub fn target(item: El, key: String, preview: Preview) -> El {
+pub fn on_scroll(s: &mut State, pos: rune::ScrollPos, tx: &mut rune::Tx) {
+    if pos.source == rune::ScrollSource::None {
+        tx.live_only();
+        return;
+    }
+    let mut cleared = false;
+    if let Some((key, _)) = &s.hover
+        && !tx.is_hovered(key)
+    {
+        s.hover = None;
+        cleared = true;
+    }
+    if matches!(
+        pos.source,
+        rune::ScrollSource::Direct | rune::ScrollSource::Momentum | rune::ScrollSource::EdgeReturn
+    ) && s.focus_preview.is_some()
+    {
+        s.focus_preview = None;
+        cleared = true;
+    }
+    if !cleared {
+        tx.live_only();
+    }
+}
+
+pub fn target(s: &State, item: El, key: String, preview: Preview) -> El {
+    s.art.register_target(&key);
     let hover_key = key.clone();
     let hover = preview.clone();
-    item.key(key.clone())
+    let focus_key = key.clone();
+    let vis_key = key.clone();
+    item.key(key)
         .label(&preview.name)
         .description(&preview.body)
         .focusable(true)
-        .on_hover_change(move |s: &mut State, enter, _| {
+        .keyboard_focus_only()
+        .hover_tracks_bounds()
+        .on_hover_change(move |s: &mut State, enter, tx| {
             if enter {
-                s.hover = Some((hover_key.clone(), hover.clone()))
-            } else if s.hover.as_ref().is_some_and(|(k, _)| k == &hover_key) {
-                s.hover = None
+                if tx.is_hovered(&hover_key) {
+                    s.focus_preview = None;
+                    s.hover = Some((hover_key.clone(), hover.clone()));
+                } else if s.hover.as_ref().is_some_and(|(k, _)| k == &hover_key) {
+                    s.hover = None;
+                }
+            } else if s
+                .hover
+                .as_ref()
+                .is_some_and(|(k, _)| k == &hover_key || !tx.is_hovered(k))
+            {
+                s.hover = None;
             }
         })
-        .on_focus_change(move |s: &mut State, focus, _| {
-            if focus {
-                s.focus_preview = Some((key.clone(), preview.clone()))
-            } else if s.focus_preview.as_ref().is_some_and(|(k, _)| k == &key) {
-                s.focus_preview = None
+        .on_focus_change(move |s: &mut State, focus, tx| {
+            if focus && tx.focus_visible() {
+                s.focus_preview = Some((focus_key.clone(), preview.clone()));
+            } else if s
+                .focus_preview
+                .as_ref()
+                .is_some_and(|(k, _)| k == &focus_key)
+            {
+                s.focus_preview = None;
+            }
+        })
+        .on_visible(move |s: &mut State, visible, _| {
+            if !visible {
+                if s.hover.as_ref().is_some_and(|(k, _)| k == &vis_key) {
+                    s.hover = None;
+                }
+                if s.focus_preview.as_ref().is_some_and(|(k, _)| k == &vis_key) {
+                    s.focus_preview = None;
+                }
             }
         })
 }
 pub fn overlay(root: El, s: &State, t: &Style) -> El {
-    if s.pending.is_none()
+    if !s.about
+        && s.pending.is_none()
+        && s.health.is_none()
+        && s.plan.is_none()
+        && s.journey.is_none()
+        && s.replay.is_none()
+        && s.note.is_none()
         && let Some((key, item)) = s.hover.as_ref().or(s.focus_preview.as_ref())
+        && s.art.has_target(key)
     {
-        let mut panel = item.render(s, t, key);
+        let mut panel = item
+            .render(s, t, key)
+            .hover_passes_below()
+            .wheel_passes_below();
         if item.kind.is_some() {
             panel = panel.instant_changes().transition(rune::Transition::none());
         }
@@ -539,6 +610,7 @@ mod interaction {
                     &serde_json::json!({"NAME":"Anchor","DESCRIPTIONS":["Gain #b"," Block."]}),
                 );
                 let root = col().w_full().h_full().center().child(target(
+                    s,
                     el().size(44., 44.),
                     "test-relic".into(),
                     item,
@@ -555,6 +627,429 @@ mod interaction {
         rt.pointer_move(10., 10.);
         rt.frame(0.2);
         assert!(rt.find("item-preview").is_none());
+    }
+
+    fn preview_fixture() -> rune::Runtime<State> {
+        use crate::{App, AppSpec, Point, history, names, toast, view};
+        use rune::Env;
+        use serde_json::json;
+
+        let size = (970., 690.);
+        let mut rt = App::new(AppSpec {
+            on_key: Some(history::key),
+            poll: Some(toast::poll),
+            ..AppSpec::new("Campfire", size, State::default, view)
+        })
+        .headless_runtime(size, Env::new(true, 1.));
+        rt.state.set_names(names::Names::with_text(
+            json!({
+                "Strike_R": {"NAME": "Strike", "DESCRIPTION": "Deal !D! damage."},
+                "Inflame": {"NAME": "Inflame", "DESCRIPTION": "Gain !M! Strength."},
+                "Bludgeon": {"NAME": "Bludgeon", "DESCRIPTION": "Deal !D! damage."}
+            }),
+            json!({
+                "Anchor": {
+                    "NAME": "Anchor",
+                    "DESCRIPTIONS": ["Start each combat with #b", " #yBlock."],
+                    "FLAVOR": "Heavy."
+                },
+                "Ginger": {
+                    "NAME": "Ginger",
+                    "DESCRIPTIONS": ["You can no longer become Weakened."],
+                    "FLAVOR": "Spicy."
+                },
+                "Nilry's Codex": {
+                    "NAME": "Nilry's Codex",
+                    "DESCRIPTIONS": ["At the end of each turn, you can choose 1 of 3 random cards to shuffle into your draw pile."],
+                    "FLAVOR": "A book."
+                }
+            }),
+        ));
+        let mut cards = vec![json!({"id": "Strike_R"})];
+        let mut relics = vec![json!("Anchor")];
+        for floor in 1..=20 {
+            if floor == 5 {
+                relics.push(json!("Nilry's Codex"));
+            } else if floor % 2 == 0 {
+                cards.push(json!({"id": "Inflame"}));
+            } else {
+                cards.push(json!({"id": "Bludgeon"}));
+            }
+            rt.state.book.points.insert(
+                0,
+                Point {
+                    id: format!("f{floor}"),
+                    name: "IRONCLAD.autosave".into(),
+                    date: floor as f64,
+                    digest: String::new(),
+                    state: json!({
+                        "seed": 42,
+                        "floor_num": floor,
+                        "current_health": 70,
+                        "max_health": 80,
+                        "gold": 100 + floor * 10,
+                        "cards": cards,
+                        "relics": relics,
+                    }),
+                },
+            );
+        }
+        rt.frame(0.);
+        rt
+    }
+
+    fn open_floor_by_floor(rt: &mut rune::Runtime<State>) {
+        rt.state.start_comparison("f1");
+        rt.state.select("f20");
+        rt.frame(0.1);
+        rt.try_click("timeline").unwrap();
+        rt.frame(0.2);
+        rt.wheel(600., 400., -300.);
+        rt.frame(0.2);
+    }
+
+    #[test]
+    fn menu_panels_dismiss_and_suppress_previews() {
+        let mut rt = preview_fixture();
+        open_floor_by_floor(&mut rt);
+        let (x, y) = rt.find("step-f5-false-0").unwrap();
+        rt.pointer_move(x, y);
+        rt.frame(0.1);
+        assert!(rt.find("item-preview").is_some());
+        let preview = rt.state.hover.clone().unwrap();
+        rt.update(|s, tx| assert!(crate::about_menu_item().invoke(s, tx)));
+        assert!(rt.state.hover.is_none());
+        rt.pointer_move(5., 5.);
+        // A late focus event must not expose the preview through the dialog.
+        rt.update(|s, _| s.focus_preview = Some(preview.clone()));
+        rt.frame(0.1);
+        assert!(rt.find("about-dialog").is_some());
+        assert!(rt.find("item-preview").is_none());
+        rt.key(rune::KeyEvent::from(rune::Key::Escape));
+        rt.frame(0.1);
+        assert!(!rt.state.about);
+        assert!(rt.state.focus_preview.is_none());
+        assert!(rt.find("item-preview").is_none());
+
+        let (sender, receiver) = std::sync::mpsc::channel();
+        rt.state.tx = Some(sender);
+        rt.update(|s, _| s.focus_preview = Some(preview));
+        rt.frame(0.1);
+        assert!(rt.find("item-preview").is_some());
+        rt.update(|s, tx| assert!(crate::file_menu_items()[2].invoke(s, tx)));
+        assert!(matches!(receiver.try_recv(), Ok(crate::Job::Health)));
+        assert!(rt.state.focus_preview.is_none());
+        rt.frame(0.1);
+        assert!(rt.find("item-preview").is_none());
+    }
+
+    #[test]
+    fn comparison_floor_by_floor_relic_and_card_preview_dismissal() {
+        let mut rt = preview_fixture();
+        open_floor_by_floor(&mut rt);
+
+        // Intended hover works for both Nilry's Codex (relic) and a card row,
+        // and Nilry's Codex spans across sidebar and main as anchored left.
+        for key in ["step-f5-false-0", "step-f4-true-0"] {
+            let (x, y) = rt.find(key).unwrap();
+            rt.pointer_move(x, y);
+            rt.frame(0.1);
+            let ([px, _py, pw, ph], _) = rt.presented("item-preview").unwrap();
+            assert!(pw > 0. && ph > 0.);
+            if key == "step-f5-false-0" {
+                assert!(px < crate::SIDEBAR_WIDTH && px + pw > crate::SIDEBAR_WIDTH);
+            }
+
+            // Clicking the hovered item must not latch focus_preview when moving away.
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(0.1);
+            rt.pointer_move(5., 5.);
+            rt.frame(0.1);
+            assert!(rt.state.hover.is_none());
+            assert!(rt.state.focus_preview.is_none());
+            assert!(rt.find("item-preview").is_none());
+
+            // Pressing and dragging off bounds dismisses hover before release.
+            rt.pointer_move(x, y);
+            rt.frame(0.1);
+            assert!(rt.find("item-preview").is_some());
+            rt.pointer_down(x, y);
+            rt.frame(0.05);
+            rt.pointer_move(5., 5.);
+            rt.frame(0.05);
+            assert!(rt.state.hover.is_none());
+            assert!(rt.find("item-preview").is_none());
+            rt.pointer_leave();
+            rt.pointer_up(5., 5.);
+            rt.frame(0.1);
+            assert!(rt.find("item-preview").is_none());
+
+            // Wheel scrolling over the floating preview passes through to the comparison list
+            // and dismisses hover once the item moves away from the pointer.
+            rt.pointer_move(x, y);
+            rt.frame(0.1);
+            let ([ox, oy, ow, oh], _) = rt.presented("item-preview").unwrap();
+            let over_main_x = (ox + ow - 10.).max(crate::SIDEBAR_WIDTH + 10.);
+            let over_main_y = oy + oh * 0.5;
+            let (_, before_y) = rt.scroll_offset_f64("diff-scroll-f1-f20").unwrap();
+            rt.wheel(over_main_x, over_main_y, -180.);
+            rt.frame(0.05);
+            rt.frame(0.05);
+            let (_, after_y) = rt.scroll_offset_f64("diff-scroll-f1-f20").unwrap();
+            assert!(after_y > before_y + 100., "{before_y} -> {after_y}");
+            assert!(rt.state.hover.is_none());
+            assert!(rt.find("item-preview").is_none());
+
+            // Scroll back to baseline for the next check.
+            rt.update(|_, tx| tx.scroll_to_instant("diff-scroll-f1-f20", 0., 300.));
+            rt.frame(0.1);
+            rt.frame(0.1);
+        }
+
+        // Fast multi-item sweep off the list leaves no preview open.
+        let (x1, y1) = rt.find("step-f5-false-0").unwrap();
+        let (x2, y2) = rt.find("step-f4-true-0").unwrap();
+        rt.pointer_move(x1, y1);
+        rt.pointer_move(x2, y2);
+        rt.pointer_move(5., 5.);
+        rt.frame(0.1);
+        assert!(rt.state.hover.is_none());
+        assert!(rt.find("item-preview").is_none());
+
+        // Trackpad phased scroll under a stationary pointer dismisses hover.
+        rt.pointer_move(x1, y1);
+        rt.frame(0.1);
+        assert!(rt.find("item-preview").is_some());
+        rt.wheel_began();
+        rt.wheel_xy(x1, y1, 0., -240.);
+        rt.frame(0.016);
+        rt.wheel_ended();
+        rt.frame(0.05);
+        rt.frame(0.05);
+        assert!(rt.state.hover.is_none());
+        assert!(rt.find("item-preview").is_none());
+
+        // Leaving the window and losing window focus both dismiss the preview.
+        rt.update(|_, tx| tx.scroll_to_instant("diff-scroll-f1-f20", 0., 300.));
+        rt.frame(0.1);
+        let (x1, y1) = rt.find("step-f5-false-0").unwrap();
+        rt.pointer_move(x1, y1);
+        rt.frame(0.1);
+        assert!(rt.find("item-preview").is_some());
+        rt.pointer_leave();
+        rt.frame(0.1);
+        assert!(rt.find("item-preview").is_none());
+
+        rt.pointer_move(x1, y1);
+        rt.frame(0.1);
+        assert!(rt.find("item-preview").is_some());
+        rt.window_focus(false);
+        rt.frame(0.1);
+        assert!(rt.state.hover.is_none());
+        assert!(rt.find("item-preview").is_none());
+
+        // Late art arrival does not resurrect a dismissed preview, while it still populates
+        // an actively hovered preview.
+        rt.update(|s, _| {
+            s.art.insert(
+                "images/largeRelics/codex.png".into(),
+                rune::Pixels::from_rgba(2, 2, vec![255; 16]),
+            );
+        });
+        rt.frame(0.1);
+        assert!(rt.find("item-preview").is_none());
+
+        rt.window_focus(true);
+        rt.pointer_move(x1, y1);
+        rt.frame(0.1);
+        assert!(rt.find("item-preview").is_some());
+        rt.update(|s, _| {
+            s.art.insert(
+                "images/ui/relicFrameSpecial.png".into(),
+                rune::Pixels::from_rgba(2, 2, vec![255; 16]),
+            );
+        });
+        rt.frame(0.1);
+        assert!(rt.find("item-preview").is_some());
+
+        // Switching views clears and suppresses previews cleanly.
+        rt.try_click("net-changes").unwrap();
+        rt.frame(0.1);
+        assert!(rt.state.hover.is_none());
+        assert!(rt.find("item-preview").is_none());
+
+        rt.try_click("timeline").unwrap();
+        rt.frame(0.1);
+        assert!(rt.find("item-preview").is_none());
+
+        // Background health overlay hides any preview immediately without unresolved anchors.
+        rt.update(|_, tx| tx.scroll_to_instant("diff-scroll-f1-f20", 0., 300.));
+        rt.frame(0.1);
+        let (x1, y1) = rt.find("step-f5-false-0").unwrap();
+        rt.pointer_move(x1, y1);
+        rt.frame(0.1);
+        assert!(rt.find("item-preview").is_some());
+        rt.update(|s, _| {
+            s.health = Some(crate::restore::Health {
+                last_scan: None,
+                last_success: None,
+                game: None,
+                warnings: vec![],
+                copies: vec![],
+            });
+        });
+        rt.frame(0.1);
+        assert!(rt.find("item-preview").is_none());
+        assert!(rt.overflow_warnings().is_empty());
+    }
+
+    #[test]
+    fn keyboard_focus_preview_dismisses_on_scroll_blur_and_pointer_hover() {
+        let mut rt = preview_fixture();
+        open_floor_by_floor(&mut rt);
+        rt.pointer_move(5., 5.);
+        rt.frame(0.1);
+
+        let key = "step-f5-false-0";
+        rt.update(|_, tx| tx.focus(key, true));
+        rt.frame(0.1);
+        assert_eq!(
+            rt.state.focus_preview.as_ref().map(|(k, _)| k.as_str()),
+            Some(key)
+        );
+        assert!(rt.find("item-preview").is_some());
+
+        // User wheel scroll dismisses the keyboard-focused preview.
+        rt.wheel(500., 400., -300.);
+        rt.frame(0.1);
+        rt.frame(0.1);
+        assert!(rt.state.focus_preview.is_none());
+        assert!(rt.find("item-preview").is_none());
+
+        // Programmatic scroll that carries a focused item offscreen also dismisses via on_visible.
+        rt.update(|_, tx| {
+            tx.blur();
+            tx.scroll_to_instant("diff-scroll-f1-f20", 0., 300.);
+        });
+        rt.frame(0.1);
+        rt.update(|_, tx| tx.focus(key, true));
+        rt.frame(0.1);
+        assert_eq!(
+            rt.state.focus_preview.as_ref().map(|(k, _)| k.as_str()),
+            Some(key)
+        );
+        assert!(rt.find("item-preview").is_some());
+        rt.update(|_, tx| tx.scroll_to_instant("diff-scroll-f1-f20", 0., 900.));
+        rt.frame(0.1);
+        rt.frame(0.1);
+        assert!(rt.state.focus_preview.is_none());
+        assert!(rt.find("item-preview").is_none());
+
+        // Window blur dismisses keyboard focus preview.
+        rt.update(|_, tx| {
+            tx.blur();
+            tx.scroll_to_instant("diff-scroll-f1-f20", 0., 300.);
+        });
+        rt.frame(0.1);
+        rt.update(|_, tx| tx.focus(key, true));
+        rt.frame(0.1);
+        assert_eq!(
+            rt.state.focus_preview.as_ref().map(|(k, _)| k.as_str()),
+            Some(key)
+        );
+        assert!(rt.find("item-preview").is_some());
+        rt.window_focus(false);
+        rt.frame(0.1);
+        assert!(rt.state.focus_preview.is_none());
+        assert!(rt.find("item-preview").is_none());
+
+        // Switching from keyboard focus to pointer hover and leaving does not resurrect focus_preview.
+        rt.window_focus(true);
+        rt.update(|_, tx| tx.blur());
+        rt.frame(0.05);
+        rt.update(|_, tx| tx.focus(key, true));
+        rt.frame(0.1);
+        assert_eq!(
+            rt.state.focus_preview.as_ref().map(|(k, _)| k.as_str()),
+            Some(key)
+        );
+        assert!(rt.find("item-preview").is_some());
+        let (cx, cy) = rt.find("step-f4-true-0").unwrap();
+        rt.pointer_move(cx, cy);
+        rt.frame(0.1);
+        assert_eq!(
+            rt.state.hover.as_ref().map(|(k, _)| k.as_str()),
+            Some("step-f4-true-0")
+        );
+        assert!(rt.state.focus_preview.is_none());
+        rt.pointer_move(5., 5.);
+        rt.frame(0.1);
+        assert!(rt.find("item-preview").is_none());
+    }
+
+    #[test]
+    fn deck_detail_and_comparison_changes_cards_and_relics_dismiss_cleanly() {
+        let mut rt = preview_fixture();
+        // Give Anchor art so both pixel-icon and fallback-label relic targets are exercised.
+        rt.state.art.insert(
+            "images/relics/anchor.png".into(),
+            rune::Pixels::from_rgba(2, 2, vec![255; 16]),
+        );
+        rt.frame(0.1);
+
+        // Detail view: illustrated deck cards and both relic target variants.
+        for key in ["card-Strike_R-0", "relic-0-Anchor", "relic-1-Nilry's Codex"] {
+            rt.update(|_, tx| tx.scroll_into_view(key));
+            rt.frame(0.2);
+            let (x, y) = rt.find(key).unwrap();
+            rt.pointer_move(x, y);
+            rt.frame(0.1);
+            assert!(rt.find("item-preview").is_some(), "{key}");
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(0.1);
+            rt.pointer_move(5., 5.);
+            rt.frame(0.1);
+            assert!(rt.state.hover.is_none(), "{key}");
+            assert!(rt.state.focus_preview.is_none(), "{key}");
+            assert!(rt.find("item-preview").is_none(), "{key}");
+        }
+
+        // Switching deck list -> grid while hovered clears preview cleanly.
+        rt.update(|_, tx| tx.scroll_to_instant("deck-f20", 0., 0.));
+        rt.frame(0.1);
+        let (x, y) = rt.find("card-Strike_R-0").unwrap();
+        rt.pointer_move(x, y);
+        rt.frame(0.1);
+        assert!(rt.find("item-preview").is_some());
+        rt.try_click("deck-grid").unwrap();
+        rt.frame(0.1);
+        assert!(rt.find("item-preview").is_none());
+        rt.try_click("deck-list").unwrap();
+        rt.frame(0.1);
+
+        // Comparison Changes surface: cards and relics.
+        rt.state.start_comparison("f1");
+        rt.state.select("f20");
+        rt.frame(0.2);
+        for key in ["diff-Deck-0-to", "diff-Relics-0-to"] {
+            rt.update(|_, tx| tx.scroll_into_view(key));
+            rt.frame(0.2);
+            let (x, y) = rt.find(key).unwrap();
+            rt.pointer_move(x, y);
+            rt.frame(0.1);
+            assert!(rt.find("item-preview").is_some(), "{key}");
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(0.1);
+            rt.pointer_move(5., 5.);
+            rt.frame(0.1);
+            assert!(rt.state.hover.is_none(), "{key}");
+            assert!(rt.state.focus_preview.is_none(), "{key}");
+            assert!(rt.find("item-preview").is_none(), "{key}");
+        }
+        assert!(rt.overflow_warnings().is_empty());
     }
 }
 

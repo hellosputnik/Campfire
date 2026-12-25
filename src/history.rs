@@ -648,6 +648,7 @@ impl Style {
                         s.select("");
                     }
                     s.pending = None;
+                    s.clear_preview();
                 });
         }
         header
@@ -657,7 +658,7 @@ impl Style {
 pub fn key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
     if s.about {
         if e.key == Key::Escape {
-            s.about = false;
+            s.set_about(false);
             return true;
         }
         return false;
@@ -666,15 +667,30 @@ pub fn key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
         return false;
     }
     match e.key {
-        Key::Escape if s.plan.is_some() => s.plan = None,
+        Key::Escape if s.plan.is_some() => {
+            s.plan = None;
+            s.clear_preview();
+        }
         _ if s.plan.is_some() => return false,
-        Key::Escape if s.health.is_some() => s.health = None,
+        Key::Escape if s.health.is_some() => {
+            s.health = None;
+            s.clear_preview();
+        }
         _ if s.health.is_some() => return false,
-        Key::Escape if s.replay.is_some() => s.replay = None,
+        Key::Escape if s.replay.is_some() => {
+            s.replay = None;
+            s.clear_preview();
+        }
         _ if s.replay.is_some() => return false,
-        Key::Escape if s.journey.is_some() => s.journey = None,
+        Key::Escape if s.journey.is_some() => {
+            s.journey = None;
+            s.clear_preview();
+        }
         _ if s.journey.is_some() => return false,
-        Key::Escape if s.pending.is_some() => s.pending = None,
+        Key::Escape if s.pending.is_some() => {
+            s.pending = None;
+            s.clear_preview();
+        }
         _ if s.pending.is_some() => return false,
         Key::Command('f') => tx.focus("search", true),
         Key::Command('n') => {
@@ -691,8 +707,7 @@ pub fn key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
         Key::Escape => {
             s.filters = Default::default();
             s.end_comparison();
-            s.hover = None;
-            s.focus_preview = None;
+            s.clear_preview();
             tx.blur();
         }
         Key::Up | Key::Down => {
