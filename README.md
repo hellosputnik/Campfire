@@ -131,7 +131,7 @@ Replace the arguments after `--` with `scan`, `watch`, `label ID "Heart practice
 
 ## Building From Source
 
-You’ll need the Steam version of Slay the Spire, stable Rust with Cargo, and the native build tools for your platform. The first build fetches a pinned revision of [Rune](https://github.com/anomalyco/rune) and the remaining dependencies.
+You’ll need the Steam version of Slay the Spire, current stable Rust with Cargo, and the native build tools for your platform. The first build fetches a pinned revision of [Rune](https://github.com/anomalyco/rune) and the remaining dependencies. Rune specifies Rust 1.99.1; older Cargo versions such as 1.93.1 may report that the `rune` package is missing.
 
 | Platform | Build tools | Run from the repository root | Output |
 | --- | --- | --- | --- |
