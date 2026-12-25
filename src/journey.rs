@@ -93,6 +93,35 @@ fn transition(a: &Point, b: &Point) -> Option<String> {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn count_distinct_floors_across_gaps_and_returns() {
+        let points = [1, 1, 4, 2, 4].map(|n| Point {
+            id: String::new(),
+            date: 0.,
+            name: "DEFECT.autosave".into(),
+            digest: String::new(),
+            state: serde_json::json!({"floor_num":n}),
+        });
+        let summary = insights(&points.each_ref());
+        assert!(summary.contains("5 captures · 3 distinct floors · 1 missing between 1 and 4"));
+        assert_eq!(
+            transition(&points[0], &points[1]).as_deref(),
+            Some("Same floor")
+        );
+        assert_eq!(
+            transition(&points[1], &points[2]).as_deref(),
+            Some("Gap: 2 intervening floors")
+        );
+        assert_eq!(
+            transition(&points[2], &points[3]).as_deref(),
+            Some("Returned from floor 4")
+        );
+    }
+}
+
 pub fn view(s: &State, t: &Style, page: &Page, width: f32) -> El {
     let Some(anchor) = s.book.points.iter().find(|p| p.id == page.id) else {
         return t.sub("Checkpoint unavailable");

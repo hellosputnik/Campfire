@@ -543,6 +543,36 @@ mod tests {
         assert!(matches!(rx.try_recv(), Ok(Job::Record(id,p)) if id=="new" && p==path));
     }
     #[test]
+    fn split_and_rejoin_preserves_archive_boundaries() {
+        let mut rt = fixture();
+        let root =
+            std::env::temp_dir().join(format!("campfire-ui-collections-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let mut store = crate::Store::open(root.clone(), None).unwrap();
+        store.book = rt.state.book.clone();
+        store
+            .organize(&["new".into()], Some("Replay"), Some(true))
+            .unwrap();
+        rt.state.book = store.book.clone();
+        assert_eq!(rt.state.history().groups.len(), 3);
+        assert!(rt.state.previous("new").is_none());
+        rt.state.query = rune::TextEdit::new("is:bookmark");
+        assert_eq!(rt.state.history().count, 1);
+        store
+            .organize(&["prior".into()], Some("Replay"), None)
+            .unwrap();
+        store
+            .edit(&["prior".into()], None, Some(true), false)
+            .unwrap();
+        rt.state.book = store.book.clone();
+        assert_eq!(rt.state.previous("new").unwrap().id, "prior");
+        crate::journey::jump(&mut rt.state, "prior");
+        assert!(rt.state.cleared);
+        assert_eq!(rt.state.history().selected.unwrap().id, "prior");
+        drop(store);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
     fn curate_and_visit_run() {
         let mut rt = sized_fixture((840., 560.), false);
         let (tx, rx) = std::sync::mpsc::channel();
