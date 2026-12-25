@@ -190,6 +190,7 @@ struct State {
     monitor: Option<String>,
     archive_warning: bool,
     missing_game: bool,
+    game_dir: Option<PathBuf>,
     art_generation: u64,
     mark_hover: bool,
     mark_focus: bool,
@@ -231,6 +232,7 @@ impl Default for State {
             monitor: None,
             archive_warning: false,
             missing_game: false,
+            game_dir: None,
             art_generation: 0,
             mark_hover: false,
             mark_focus: false,
@@ -260,6 +262,9 @@ impl State {
     }
 
     fn send(&mut self, j: Job) {
+        let _ = self.try_send(j);
+    }
+    fn try_send(&mut self, j: Job) -> bool {
         let opening_health = matches!(j, Job::Health);
         if !self.busy && self.tx.as_ref().is_some_and(|tx| tx.send(j).is_ok()) {
             if opening_health {
@@ -267,6 +272,9 @@ impl State {
             }
             self.busy = true;
             self.toast = None;
+            true
+        } else {
+            false
         }
     }
     pub fn clear_preview(&mut self) {
@@ -297,13 +305,15 @@ impl State {
         self.clear_preview();
         self.about = open;
     }
+    pub(crate) fn is_modal_blocked(&self) -> bool {
+        self.plan.is_some()
+            || self.health.is_some()
+            || self.pending.is_some()
+            || self.note.is_some()
+            || self.about
+    }
     fn open_capture_recovery(&mut self) {
-        if self.plan.is_none()
-            && self.health.is_none()
-            && self.pending.is_none()
-            && self.note.is_none()
-            && !self.about
-        {
+        if !self.is_modal_blocked() {
             self.send(Job::Health);
         }
     }
@@ -708,13 +718,30 @@ impl Style {
                 text_input(&s.query, type_::BODY)
                     .key("search")
                     .on_escape(|s: &mut State, tx: &mut rune::Tx| {
-                        if s.baseline.is_some() && !tx.text_focused() {
+                        if s.plan.is_some() {
+                            s.plan = None;
+                            s.clear_preview();
+                        } else if s.health.is_some() {
+                            s.health = None;
+                            s.clear_preview();
+                        } else if s.pending.is_some() {
+                            s.pending = None;
+                            s.clear_preview();
+                        } else if let Some(page) = &mut s.journey {
+                            if page.close_subpanel() {
+                                tx.blur();
+                            } else {
+                                s.journey = None;
+                                s.clear_preview();
+                            }
+                        } else if s.baseline.is_some() && !tx.text_focused() {
                             s.end_comparison();
+                            tx.blur();
                         } else {
                             s.query.clear();
                             s.select("");
+                            tx.blur();
                         }
-                        tx.blur();
                     })
                     .placeholder("Search by card, floor, or seed", self.secondary)
                     .label("Search")
@@ -880,7 +907,7 @@ impl Style {
         let room_full = p.room();
         let (room_base, room_stage) = room_full
             .split_once(" · ")
-            .map_or((room_full.as_str(), "Room save"), |pair| pair);
+            .unwrap_or((room_full.as_str(), "Room save"));
         let room_label = match room_base {
             "TreasureRoomBoss" => "Boss treasure",
             "NeowRoom" => "Neow",
@@ -1193,18 +1220,31 @@ fn locate(s: &mut State, tx: &mut rune::Tx) {
         );
         return;
     }
+    let prompt = "Choose your Slay the Spire installation folder";
     tx.open_folder(
         rune::FileDialogOptions {
-            title: "Choose your Slay the Spire installation folder".into(),
+            title: prompt.into(),
             ..Default::default()
-        },
+        }
+        .message(prompt),
         |s: &mut State, answer, tx| match answer {
-            Ok(Some(path)) => s.send(Job::Locate(path)),
+            Ok(Some(path)) => {
+                if !s.try_send(Job::Locate(path)) {
+                    toast::show(
+                        s,
+                        tx,
+                        Err(anyhow::anyhow!(
+                            "Could not update game folder right now. Try again."
+                        )),
+                        vec![],
+                    );
+                }
+            }
             Ok(None) => (),
             Err(e) => toast::show(
                 s,
                 tx,
-                Err(anyhow::anyhow!("Could not open folder picker. {e:?}")),
+                Err(anyhow::anyhow!("Could not open folder picker: {e}")),
                 vec![],
             ),
         },
@@ -1502,6 +1542,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
 }
 fn refresh_game(h: &rune::AppHandle<State>, game: Option<&Path>, generation: u64) {
     let missing = game.is_none();
+    let game_dir = game.map(Path::to_owned);
     let names = game
         .map(names::Names::load)
         .unwrap_or_else(names::Names::offline);
@@ -1509,6 +1550,7 @@ fn refresh_game(h: &rune::AppHandle<State>, game: Option<&Path>, generation: u64
     let (art_tx, art_rx) = mpsc::channel::<String>();
     h.update(move |s, _| {
         s.missing_game = missing;
+        s.game_dir = game_dir;
         s.art_generation = generation;
         s.records.clear();
         s.refresh_record();
@@ -1548,6 +1590,10 @@ fn refresh_game(h: &rune::AppHandle<State>, game: Option<&Path>, generation: u64
     });
 }
 
+fn shortcut(spec: &str) -> rune::Shortcut {
+    spec.parse().expect("valid Campfire menu shortcut")
+}
+
 fn about_menu_item() -> rune::MenuItem<State> {
     #[cfg(target_os = "macos")]
     {
@@ -1563,19 +1609,37 @@ fn about_menu_item() -> rune::MenuItem<State> {
         })
         .id("about-campfire")
         .menu("Help")
+        .menu_access_key('h')
+        .access_key('a')
     }
 }
 
-fn file_menu_items() -> [rune::MenuItem<State>; 2] {
+fn file_menu_items() -> [rune::MenuItem<State>; 5] {
     [
+        rune::MenuItem::new("Open Run History…", journey::open_run_history)
+            .id("open-run-history")
+            .menu("File")
+            .menu_access_key('f')
+            .access_key('o')
+            .key_equivalent(shortcut("mod+o"))
+            .keys_first(),
+        rune::MenuItem::new("Export…", journey::open_export)
+            .id("export-run")
+            .menu("File")
+            .access_key('e')
+            .key_equivalent(shortcut("mod+shift+e"))
+            .keys_first(),
+        rune::MenuItem::separator().menu("File"),
         rune::MenuItem::new("Locate Game…", locate)
             .id("locate-game")
-            .menu("File"),
+            .menu("File")
+            .access_key('l'),
         rune::MenuItem::new("Capture & Recovery", |s: &mut State, _: &mut rune::Tx| {
             s.open_capture_recovery();
         })
         .id("capture-recovery")
-        .menu("File"),
+        .menu("File")
+        .access_key('c'),
     ]
 }
 
@@ -1706,17 +1770,19 @@ fn main() {
                                 && let Some(page) = &mut s.journey
                                 && page.id == id
                             {
-                                page.record = Some(record);
+                                page.open_record(record);
                             }
-                            if collecting && result.is_ok() {
-                                if let Some(page) = s.journey.take() {
-                                    journey::jump(s, &page.id);
-                                }
+                            if collecting
+                                && result.is_ok()
+                                && let Some(page) = s.journey.take()
+                            {
+                                journey::jump(s, &page.id);
                             }
                             if let Some((id, text)) = submitted {
                                 notes::complete(s, &id, &text, &result);
                             }
                             if s.note.is_none()
+                                && s.journey.is_none()
                                 && !s.selected.is_empty()
                                 && s.history().selected.is_none_or(|p| p.id != s.selected)
                             {

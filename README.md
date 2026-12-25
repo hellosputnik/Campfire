@@ -31,7 +31,7 @@ The Windows executable is unsigned. The Mac app is ad hoc signed and has not bee
 
 Open **Timeline** on a checkpoint for the entire recorded group, including archived and filtered captures. Select a visit to return to that checkpoint. The graph follows capture time. Coverage counts distinct floor numbers between the lowest and highest observed floors; gaps, returns, and same-floor saves are marked. A continuous range alone cannot prove a complete run. Campfire cannot recreate saves from before it started.
 
-To split attempts, open the timeline from the first checkpoint of the later attempt, click **Organize…**, enter a collection name, and choose **From here onward**. You can also move one checkpoint or the whole group. Reuse a name to merge captures with the same run settings. Leave the name blank to return captures to automatic grouping. Only existing captures move; new captures join the automatic group. Search by collection name or use `is:bookmark` to find bookmarked checkpoints. Toggle the ribbon beside the checkpoint title with a click or keyboard focus and Space. A filled amber ribbon marks the checkpoint in History and Timeline. Older practice marks count as bookmarks; removing the bookmark clears the old mark too.
+To split attempts, right-click the first checkpoint of the later attempt (or focus it and press **Shift+F10** / the **Menu** key), choose **Edit Collection…**, enter a collection name, and choose **From here onward**. You can also move one checkpoint or the whole group, or choose **Cancel** / press **Esc** to return to Timeline. Reuse a name to merge captures with the same run settings. Leave the name blank to return captures to automatic grouping. Only existing captures move; new captures join the automatic group. Search by collection name or use `is:bookmark` to find bookmarked checkpoints. Toggle the ribbon beside the checkpoint title with a click or keyboard focus and Space. A filled amber ribbon marks the checkpoint in History and Timeline. Older practice marks count as bookmarks; removing the bookmark clears the old mark too.
 
 - **Notes** are searchable and limited to 100 characters. Right-click a checkpoint to add or edit one. Clear the text and choose **Remove note** to delete it.
 
@@ -41,13 +41,13 @@ Open **Timeline → Show recorded decisions** to see the selected autosave’s r
 
 Floor numbers follow `path_per_floor`. A dash marks a missing room. When the map steps align, **? → Treasure** means a mystery room resolved to treasure. A bare **?** has no resolved room type in that field; look for an event on the same floor. Campfire never predicts rewards or fills in missing choices.
 
-Campfire reads existing and new histories in the located game’s `runs/<character>` folder, including numbered profiles such as `runs/1_THE_SILENT`. It rebuilds matches from the original files on restart. It does not copy those files. If you move a history or a match is uncertain, choose **Open .run…**. This manual view checks character, signed seed and ascension only. Verify the profile and attempt yourself. Close the record or leave Timeline to dismiss it.
+Campfire reads existing and new histories in the located game’s `runs/<character>` folder, including numbered profiles such as `runs/1_THE_SILENT`. It rebuilds matches from the original files on restart. It does not copy those files. If you move a history or a match is uncertain, choose **File → Open Run History…** (`⌘O` on macOS, `Ctrl+O` on Windows) from a selected checkpoint or Timeline. Campfire opens Timeline for context and starts the picker in the matching `runs/<character>` folder when available. This manual view checks character, signed seed and ascension only. Verify the profile and attempt yourself. Choose **Back to Timeline**, press **Esc**, or leave Timeline to dismiss it.
 
 **Restored** marks a checkpoint loaded by Campfire. When the same card offer has different recorded picks before and after a single restore, Timeline can flag the alternate pick on the selected capture. A restore alone cannot prove that play continued. Ambiguous visits stay unclassified. Existing private visit metadata is preserved. See [record sources and matching safeguards](docs/recorded-history.md).
 
 ### Share a Run or Export a Collection
 
-Open **Timeline → Share & export**. Both options include the entire current group, including filtered and archived captures. Pick a destination folder. Campfire creates a new subfolder and adds a number if the name is taken.
+Choose **File → Export…** (`⇧⌘E` on macOS, `Ctrl+Shift+E` on Windows) from a selected checkpoint or Timeline. Campfire opens Timeline for context, and both options include the entire current group, including filtered and archived captures. Pick a destination folder, or choose **Back to Timeline** / press **Esc** to return without exporting. Campfire creates a new subfolder and adds a number if the name is taken.
 
 - **Save summary & CSV…** creates `summary.txt` and `timeline.csv` from a fixed list of game terms and numbers. Review the first and last snapshots, largest HP drop between captures, and observed room order. The files omit seeds, profiles, timestamps, names of collections and files, notes, IDs, saves, and attached `.run` data. Only share the two files, since the on-screen timeline still shows private details.
 - **Export private archive…** copies verified checkpoint pairs and their labels, including notes, bookmarks, legacy marks and restore links within the group. This contains private game data. To browse it independently, close Campfire and set `CAMPFIRE_HOME` to the new folder. To merge just checkpoints into an existing archive, use the CLI `import` command on the exported `Checkpoints` subfolder; labels do not merge. No game files are changed by an export.
@@ -56,8 +56,11 @@ Open **Timeline → Share & export**. Both options include the entire current gr
 | --- | --- | --- |
 | Search | ⌘F | Ctrl+F |
 | Add or edit a note | ⌘N | Ctrl+N |
+| Open a manual `.run` history | ⌘O | Ctrl+O |
+| Export the current run group | ⇧⌘E | Ctrl+Shift+E |
 | Move between visible checkpoints | ↑ / ↓ | ↑ / ↓ |
-| Clear focused search, reset filters, or close comparison | Esc | Esc |
+| Open focused checkpoint contextual menu | Shift+F10 | Shift+F10 / Menu |
+| Clear focused search, reset filters, or close a panel or comparison | Esc | Esc |
 
 ## Managing Checkpoints
 

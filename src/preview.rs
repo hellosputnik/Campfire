@@ -732,10 +732,48 @@ mod interaction {
 
         let (sender, receiver) = std::sync::mpsc::channel();
         rt.state.tx = Some(sender);
+        let menu = crate::file_menu_items();
+        let open_history = menu
+            .iter()
+            .find(|item| !item.is_separator() && item.item_id() == "open-run-history")
+            .expect("Open Run History menu item");
+        let export = menu
+            .iter()
+            .find(|item| !item.is_separator() && item.item_id() == "export-run")
+            .expect("Export menu item");
+        let capture = menu
+            .iter()
+            .find(|item| !item.is_separator() && item.item_id() == "capture-recovery")
+            .expect("Capture & Recovery menu item");
+
+        rt.update(|s, _| s.focus_preview = Some(preview.clone()));
+        rt.frame(0.1);
+        assert!(rt.find("item-preview").is_some());
+        rt.update(|s, tx| assert!(open_history.invoke(s, tx)));
+        assert!(rt.state.focus_preview.is_none());
+        assert!(rt.state.journey.is_some());
+        assert!(rt.file_dialog().is_some());
+        rt.resolve_file_dialog(None).unwrap();
+        rt.frame(0.1);
+        assert!(rt.find("item-preview").is_none());
+        rt.state.journey = None;
+
+        open_floor_by_floor(&mut rt);
+        rt.update(|s, _| s.focus_preview = Some(preview.clone()));
+        rt.frame(0.1);
+        assert!(rt.find("item-preview").is_some());
+        rt.update(|s, tx| assert!(export.invoke(s, tx)));
+        assert!(rt.state.focus_preview.is_none());
+        assert!(rt.state.journey.is_some());
+        rt.frame(0.1);
+        assert!(rt.find("item-preview").is_none());
+        rt.state.journey = None;
+
+        open_floor_by_floor(&mut rt);
         rt.update(|s, _| s.focus_preview = Some(preview));
         rt.frame(0.1);
         assert!(rt.find("item-preview").is_some());
-        rt.update(|s, tx| assert!(crate::file_menu_items()[1].invoke(s, tx)));
+        rt.update(|s, tx| assert!(capture.invoke(s, tx)));
         assert!(matches!(receiver.try_recv(), Ok(crate::Job::Health)));
         assert!(rt.state.focus_preview.is_none());
         rt.frame(0.1);

@@ -656,6 +656,12 @@ pub fn key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
     if s.note.is_some() {
         return false;
     }
+    let extra_mod = e.mods.alt
+        || if cfg!(target_os = "macos") {
+            e.mods.ctrl
+        } else {
+            e.mods.logo
+        };
     match e.key {
         Key::Escape if s.plan.is_some() => {
             s.plan = None;
@@ -667,16 +673,28 @@ pub fn key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
             s.clear_preview();
         }
         _ if s.health.is_some() => return false,
-        Key::Escape if s.journey.is_some() => {
-            s.journey = None;
-            s.clear_preview();
-        }
-        _ if s.journey.is_some() => return false,
         Key::Escape if s.pending.is_some() => {
             s.pending = None;
             s.clear_preview();
         }
         _ if s.pending.is_some() => return false,
+        Key::Command('o') if !e.mods.shift && !extra_mod => {
+            crate::journey::open_run_history(s, tx);
+        }
+        Key::Command('e') if e.mods.shift && !extra_mod => {
+            crate::journey::open_export(s, tx);
+        }
+        Key::Escape if s.journey.is_some() => {
+            if let Some(page) = &mut s.journey
+                && page.close_subpanel()
+            {
+                tx.blur();
+            } else {
+                s.journey = None;
+                s.clear_preview();
+            }
+        }
+        _ if s.journey.is_some() => return false,
         Key::Command('f') => tx.focus("search", true),
         Key::Command('n') => {
             let Some(id) = s.history().selected.map(|p| p.id.clone()) else {
@@ -1361,6 +1379,21 @@ mod tests {
         assert!(rt.find("restore").is_some());
         assert!(rx.try_recv().is_err());
     }
+    fn invoke_file_menu(rt: &mut Runtime<State>, id: &str) {
+        let menu = crate::file_menu_items();
+        let item = menu
+            .iter()
+            .find(|item| !item.is_separator() && item.item_id() == id)
+            .unwrap_or_else(|| panic!("File menu item {id}"));
+        rt.update(|s, tx| assert!(item.invoke(s, tx)));
+        rt.frame(0.1);
+    }
+    fn open_context_menu(rt: &mut Runtime<State>, row_key: &str) {
+        let (x, y) = rt.find(row_key).unwrap();
+        rt.secondary_down(x, y);
+        rt.secondary_up(x, y);
+        rt.frame(0.1);
+    }
     #[test]
     fn capture_recovery_file_menu_preserves_guards_warnings_and_layout() {
         let menu = crate::file_menu_items();
@@ -1368,11 +1401,15 @@ mod tests {
             .iter()
             .map(|item| {
                 (
+                    item.is_separator(),
                     item.item_id(),
                     item.title(),
                     item.location().clone(),
                     item.is_enabled(),
+                    item.access_key_char(),
+                    item.menu_access_key_char(),
                     item.key_equivalent_shortcut().is_some(),
+                    item.is_keys_first(),
                 )
             })
             .collect();
@@ -1380,22 +1417,75 @@ mod tests {
             summary,
             [
                 (
+                    false,
+                    "open-run-history",
+                    "Open Run History…",
+                    rune::MenuLocation::Named("File".into()),
+                    true,
+                    Some('o'),
+                    Some('f'),
+                    true,
+                    true,
+                ),
+                (
+                    false,
+                    "export-run",
+                    "Export…",
+                    rune::MenuLocation::Named("File".into()),
+                    true,
+                    Some('e'),
+                    None,
+                    true,
+                    true,
+                ),
+                (
+                    true,
+                    "",
+                    "",
+                    rune::MenuLocation::Named("File".into()),
+                    true,
+                    None,
+                    None,
+                    false,
+                    false,
+                ),
+                (
+                    false,
                     "locate-game",
                     "Locate Game…",
                     rune::MenuLocation::Named("File".into()),
                     true,
-                    false
+                    Some('l'),
+                    None,
+                    false,
+                    false,
                 ),
                 (
+                    false,
                     "capture-recovery",
                     "Capture & Recovery",
                     rune::MenuLocation::Named("File".into()),
                     true,
-                    false
+                    Some('c'),
+                    None,
+                    false,
+                    false,
                 ),
             ]
         );
-        let capture = &menu[1];
+        let mac_open = rune::Shortcut::parse_on("mod+o", rune::KeyPlatform::Mac).unwrap();
+        let win_open = rune::Shortcut::parse_on("mod+o", rune::KeyPlatform::Windows).unwrap();
+        let mac_export = rune::Shortcut::parse_on("mod+shift+e", rune::KeyPlatform::Mac).unwrap();
+        let win_export =
+            rune::Shortcut::parse_on("mod+shift+e", rune::KeyPlatform::Windows).unwrap();
+        assert_eq!(mac_open.to_string(), "super+o");
+        assert_eq!(win_open.to_string(), "ctrl+o");
+        assert_eq!(mac_export.to_string(), "shift+super+e");
+        assert_eq!(win_export.to_string(), "ctrl+shift+e");
+        let capture = menu
+            .iter()
+            .find(|item| !item.is_separator() && item.item_id() == "capture-recovery")
+            .expect("Capture & Recovery menu item");
 
         let about = crate::about_menu_item();
         assert_eq!(about.item_id(), "about-campfire");
@@ -1532,8 +1622,13 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         rt.state.tx = Some(tx);
         rt.frame(0.);
-        click(&mut rt, "open-run");
-        click(&mut rt, "share-run");
+        // File -> Export… transitions from selected checkpoint to Timeline with Export open.
+        invoke_file_menu(&mut rt, "export-run");
+        assert!(rt.state.journey.as_ref().is_some_and(|p| p.id == "new"));
+        assert!(rt.find("close-export").is_some());
+        assert!(rt.find("open-record").is_none());
+        assert!(rt.find("organize").is_none());
+        assert!(rt.find("share-run").is_none());
         assert!(rt.overflow_warnings().is_empty());
         click(&mut rt, "share-summary");
         rt.resolve_file_dialog(None).unwrap();
@@ -1558,15 +1653,33 @@ mod tests {
         assert!(
             matches!(rx.try_recv(),Ok(Job::Export(_,ids,campfire_core::share::Format::Archive)) if ids==["prior","new"])
         );
+        rt.state.busy = false;
+        rt.update(|_, tx| tx.scroll_into_view("close-export"));
+        rt.frame(0.1);
+        click(&mut rt, "close-export");
+        assert!(rt.state.journey.is_some());
+        assert!(rt.find("share-summary").is_none());
+        assert!(rt.find("visit-prior").is_some());
     }
     #[test]
-    fn record_picker_targets_open_timeline() {
+    fn record_picker_targets_selected_checkpoint_and_open_timeline() {
         let mut rt = fixture();
         let (tx, rx) = std::sync::mpsc::channel();
         rt.state.tx = Some(tx);
         rt.frame(0.);
-        click(&mut rt, "open-run");
-        click(&mut rt, "open-record");
+        // Invoking from selected checkpoint transitions to Timeline for context.
+        invoke_file_menu(&mut rt, "open-run-history");
+        assert!(rt.state.journey.as_ref().is_some_and(|p| p.id == "new"));
+        rt.resolve_file_dialog(None).unwrap();
+        rt.frame(0.1);
+        assert!(rx.try_recv().is_err());
+        assert!(rt.state.journey.as_ref().is_some_and(|p| p.id == "new"));
+
+        // Invoking from open Timeline targets the current Timeline even under active sidebar filters.
+        rt.state.query = rune::TextEdit::new("no-such-match");
+        rt.frame(0.1);
+        assert!(rt.state.history().selected.is_none());
+        invoke_file_menu(&mut rt, "open-run-history");
         let path = std::path::PathBuf::from("example.run");
         rt.resolve_file_dialog(Some(path.clone())).unwrap();
         rt.frame(0.1);
@@ -1584,6 +1697,409 @@ mod tests {
         click(&mut rt, "metrics");
         assert!(format!("{:?}", rt.accessibility_tree()).contains("Offered, not picked: Inflame"));
         assert!(rt.overflow_warnings().is_empty());
+    }
+    #[test]
+    fn native_file_dialog_feature_is_compiled_and_picker_options_are_configured() {
+        // Fails to compile if Rune's `native-file-dialog` feature is omitted from Cargo.toml.
+        let _ = rune::FileDialogs::native();
+
+        let root =
+            std::env::temp_dir().join(format!("campfire-picker-opts-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let profile_runs = root.join("runs/IRONCLAD");
+        std::fs::create_dir_all(&profile_runs).unwrap();
+
+        for (size, dark) in [((840., 560.), true), ((970., 690.), false)] {
+            let mut rt = sized_fixture(size, dark);
+            let (tx, _rx) = std::sync::mpsc::channel();
+            rt.state.tx = Some(tx);
+            rt.state.game_dir = Some(root.clone());
+            rt.frame(0.);
+
+            invoke_file_menu(&mut rt, "open-run-history");
+            assert!(rt.state.journey.is_some());
+            let (kind, opts) = rt
+                .file_dialog()
+                .expect("File -> Open Run History… should open file dialog");
+            assert_eq!(kind, rune::FileDialogKind::Open);
+            assert_eq!(opts.directory.as_ref(), Some(&profile_runs));
+            assert_eq!(
+                opts.filters,
+                vec![("Run history".into(), vec!["run".into()])]
+            );
+            assert!(!opts.add_to_recent);
+            assert!(!opts.title.is_empty());
+            assert!(opts.message.as_deref().is_some_and(|m| !m.is_empty()));
+            rt.resolve_file_dialog(None).unwrap();
+            rt.frame(0.1);
+
+            invoke_file_menu(&mut rt, "export-run");
+            assert!(rt.overflow_warnings().is_empty());
+            click(&mut rt, "share-summary");
+            let (kind, opts) = rt
+                .file_dialog()
+                .expect("Save summary & CSV… should open folder dialog");
+            assert_eq!(kind, rune::FileDialogKind::Folder);
+            assert!(!opts.add_to_recent);
+            assert!(!opts.title.is_empty());
+            assert_eq!(opts.message.as_deref(), Some(opts.title.as_str()));
+            rt.resolve_file_dialog(None).unwrap();
+            rt.frame(0.1);
+
+            rt.update(|_, tx| tx.scroll_into_view("private-archive"));
+            rt.frame(0.1);
+            click(&mut rt, "private-archive");
+            let (kind, opts) = rt
+                .file_dialog()
+                .expect("Export private archive… should open folder dialog");
+            assert_eq!(kind, rune::FileDialogKind::Folder);
+            assert!(!opts.add_to_recent);
+            assert!(!opts.title.is_empty());
+            assert_eq!(opts.message.as_deref(), Some(opts.title.as_str()));
+            rt.resolve_file_dialog(None).unwrap();
+            rt.frame(0.1);
+            assert!(rt.overflow_warnings().is_empty());
+        }
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn timeline_controls_report_errors_and_preserve_modal_state() {
+        for dark in [true, false] {
+            let mut rt = sized_fixture((840., 560.), dark);
+            rt.frame(0.);
+            click(&mut rt, "open-run");
+            // Removed toolbar buttons stay absent; empty metrics + no matched .run hides Show recorded decisions.
+            assert!(rt.find("open-record").is_none());
+            assert!(rt.find("organize").is_none());
+            assert!(rt.find("share-run").is_none());
+            assert!(rt.find("metrics").is_none());
+
+            // Unavailable archive reports an error toast instead of silently dropping actions.
+            invoke_file_menu(&mut rt, "open-run-history");
+            assert!(rt.file_dialog().is_none());
+            assert!(rt.find("toast").is_some());
+            click(&mut rt, "dismiss-error");
+            assert!(rt.find("toast").is_none());
+
+            open_context_menu(&mut rt, "new");
+            rt.resolve_popup(Some("collection")).unwrap();
+            rt.frame(0.1);
+            assert!(rt.overflow_warnings().is_empty());
+            press(&mut rt, Key::Text("Attempt 2".into()));
+            assert!(rt.overflow_warnings().is_empty());
+            click(&mut rt, "assign-one");
+            assert!(rt.find("toast").is_some());
+            click(&mut rt, "dismiss-error");
+            assert!(rt.find("toast").is_none());
+
+            invoke_file_menu(&mut rt, "export-run");
+            assert!(rt.overflow_warnings().is_empty());
+            click(&mut rt, "share-summary");
+            assert!(rt.file_dialog().is_none());
+            assert!(rt.find("toast").is_some());
+            click(&mut rt, "dismiss-error");
+            assert!(rt.find("toast").is_none());
+            click(&mut rt, "close-run");
+        }
+
+        // Gson-roundtripped float floors and skipped boss relics keep Show recorded decisions visible,
+        // and sub-panels (Edit Collection, Export, manual .run) cleanly hide/restore it.
+        let mut rt = sized_fixture((840., 560.), true);
+        let (tx, _rx) = std::sync::mpsc::channel();
+        rt.state.tx = Some(tx);
+        rt.state.book.points[0].state["metric_card_choices"] =
+            json!([{"floor": 2.0, "picked": "SKIP", "not_picked": ["Inflame"]}]);
+        rt.state.book.points[0].state["metric_boss_relics"] =
+            json!([{"not_picked": ["Black Star", "Snecko Eye"]}]);
+        rt.frame(0.);
+        click(&mut rt, "open-run");
+        rt.update(|_, tx| tx.scroll_into_view("metrics"));
+        rt.frame(0.1);
+        assert!(rt.find("metrics").is_some());
+
+        open_context_menu(&mut rt, "new");
+        rt.resolve_popup(Some("collection")).unwrap();
+        rt.frame(0.1);
+        assert!(rt.find("metrics").is_none());
+        invoke_file_menu(&mut rt, "export-run");
+        assert!(rt.find("metrics").is_none());
+
+        // Cancelling Open Run History while Export is open preserves the Export sub-panel.
+        invoke_file_menu(&mut rt, "open-run-history");
+        rt.resolve_file_dialog(None).unwrap();
+        rt.frame(0.1);
+        assert!(rt.find("share-summary").is_some());
+
+        // Loading a manual .run record clears editing/sharing so Back to Timeline returns to Timeline.
+        let record = crate::record::Record::active(&rt.state.book.points[0]).unwrap();
+        rt.update(|s, _| s.journey.as_mut().unwrap().open_record(record));
+        rt.frame(0.1);
+        assert!(rt.find("close-record").is_some());
+        assert!(rt.find("open-record").is_none());
+        assert!(rt.find("organize").is_none());
+        assert!(rt.find("share-run").is_none());
+        assert!(rt.find("metrics").is_none());
+        click(&mut rt, "close-record");
+        assert!(rt.find("close-record").is_none());
+        assert!(rt.find("share-summary").is_none());
+        assert!(rt.find("collection-name").is_none());
+        rt.update(|_, tx| tx.scroll_into_view("metrics"));
+        rt.frame(0.1);
+        assert!(rt.find("metrics").is_some());
+
+        // If the worker becomes busy before a file picker closes, callback shows an error toast,
+        // and the error toast does not block context-menu actions behind it.
+        invoke_file_menu(&mut rt, "open-run-history");
+        rt.state.busy = true;
+        rt.resolve_file_dialog(Some(std::path::PathBuf::from("late.run")))
+            .unwrap();
+        rt.frame(0.1);
+        assert!(rt.find("toast").is_some());
+        rt.state.busy = false;
+        open_context_menu(&mut rt, "new");
+        rt.resolve_popup(Some("collection")).unwrap();
+        rt.frame(0.1);
+        assert!(rt.find("collection-name").is_some());
+        click(&mut rt, "dismiss-error");
+        assert!(rt.find("toast").is_none());
+    }
+    #[test]
+    fn relocated_menu_commands_handle_no_selection_busy_modal_filtered_and_keyboard_cases() {
+        let mut rt = sized_fixture((840., 560.), true);
+        let (tx, rx) = std::sync::mpsc::channel();
+        rt.state.tx = Some(tx);
+        rt.frame(0.);
+
+        // Filtered empty state: no selection reports a visible toast and opens neither picker nor Timeline.
+        rt.state.query = rune::TextEdit::new("no-matching-card");
+        rt.frame(0.1);
+        assert!(rt.state.history().selected.is_none());
+        invoke_file_menu(&mut rt, "open-run-history");
+        assert!(rt.file_dialog().is_none());
+        assert!(rt.state.journey.is_none());
+        assert!(rt.find("toast").is_some());
+        click(&mut rt, "dismiss-error");
+
+        invoke_file_menu(&mut rt, "export-run");
+        assert!(rt.state.journey.is_none());
+        assert!(rt.find("toast").is_some());
+        click(&mut rt, "dismiss-error");
+
+        // Collapsed runs also mean no selected checkpoint.
+        rt.state.query.clear();
+        rt.frame(0.1);
+        click(&mut rt, "run-new");
+        assert!(rt.state.history().selected.is_none());
+        invoke_file_menu(&mut rt, "export-run");
+        assert!(rt.state.journey.is_none());
+        assert!(rt.find("toast").is_some());
+        click(&mut rt, "dismiss-error");
+        click(&mut rt, "run-new");
+
+        // Busy blocks File menu commands and disables Edit Collection… in the contextual menu.
+        rt.state.busy = true;
+        invoke_file_menu(&mut rt, "open-run-history");
+        assert!(rt.file_dialog().is_none());
+        assert!(rt.state.journey.is_none());
+        invoke_file_menu(&mut rt, "export-run");
+        assert!(rt.state.journey.is_none());
+        open_context_menu(&mut rt, "prior");
+        assert!(matches!(
+            rt.resolve_popup(Some("collection")),
+            Err(rune::PopupMenuError::Disabled(_))
+        ));
+        rt.resolve_popup(None).unwrap();
+        rt.frame(0.1);
+        rt.state.busy = false;
+
+        // Modal states (note editor, pending confirmation, health panel, About dialog) block menu commands.
+        rt.state.note = Some(rune::TextEdit::new("draft"));
+        invoke_file_menu(&mut rt, "open-run-history");
+        invoke_file_menu(&mut rt, "export-run");
+        assert!(rt.file_dialog().is_none() && rt.state.journey.is_none());
+        rt.state.note = None;
+
+        rt.state.pending = Some(crate::Confirmation {
+            question: "Move?".into(),
+            ids: vec!["new".into()],
+            delete: false,
+        });
+        invoke_file_menu(&mut rt, "open-run-history");
+        invoke_file_menu(&mut rt, "export-run");
+        assert!(rt.file_dialog().is_none() && rt.state.journey.is_none());
+        open_context_menu(&mut rt, "prior");
+        assert!(matches!(
+            rt.resolve_popup(Some("collection")),
+            Err(rune::PopupMenuError::Disabled(_))
+        ));
+        rt.resolve_popup(None).unwrap();
+        rt.state.pending = None;
+
+        rt.state.health = Some(crate::restore::Health {
+            last_scan: None,
+            last_success: None,
+            game: None,
+            warnings: vec![],
+            copies: vec![],
+        });
+        invoke_file_menu(&mut rt, "open-run-history");
+        invoke_file_menu(&mut rt, "export-run");
+        assert!(rt.file_dialog().is_none() && rt.state.journey.is_none());
+        rt.state.health = None;
+
+        rt.state.set_about(true);
+        invoke_file_menu(&mut rt, "open-run-history");
+        invoke_file_menu(&mut rt, "export-run");
+        assert!(rt.file_dialog().is_none() && rt.state.journey.is_none());
+        rt.state.set_about(false);
+
+        // Active filter with a matching checkpoint transitions to Timeline while preserving the filter.
+        rt.state.query = rune::TextEdit::new("41");
+        rt.frame(0.1);
+        assert_eq!(rt.state.history().selected.unwrap().id, "other");
+        rt.key(KeyEvent {
+            key: Key::Command('e'),
+            mods: rune::Mods::CMD | rune::Mods::SHIFT,
+        });
+        rt.frame(0.2);
+        assert!(rt.state.journey.as_ref().is_some_and(|p| p.id == "other"));
+        assert!(rt.find("share-summary").is_some());
+        assert_eq!(rt.state.query.text, "41");
+
+        // Escape steps back from Export to Timeline, then back to the checkpoint.
+        press(&mut rt, Key::Escape);
+        assert!(rt.state.journey.as_ref().is_some_and(|p| p.id == "other"));
+        assert!(rt.find("share-summary").is_none());
+        press(&mut rt, Key::Escape);
+        assert!(rt.state.journey.is_none());
+        assert_eq!(rt.state.query.text, "41");
+
+        // Keyboard Cmd/Ctrl+O opens the .run picker from selected checkpoint and transitions to Timeline.
+        rt.key(KeyEvent {
+            key: Key::Command('o'),
+            mods: rune::Mods::CMD,
+        });
+        rt.frame(0.2);
+        assert!(rt.state.journey.as_ref().is_some_and(|p| p.id == "other"));
+        assert!(rt.file_dialog().is_some());
+        rt.resolve_file_dialog(None).unwrap();
+        rt.frame(0.1);
+        press(&mut rt, Key::Escape);
+        assert!(rt.state.journey.is_none());
+        rt.state.query.clear();
+        rt.frame(0.1);
+
+        // Comparison mode transitions cleanly to Timeline on the active endpoint.
+        click(&mut rt, "start-compare");
+        click(&mut rt, "prior");
+        assert_eq!(rt.state.active_id(), "prior");
+        invoke_file_menu(&mut rt, "export-run");
+        assert!(rt.state.baseline.is_none());
+        assert!(rt.state.journey.as_ref().is_some_and(|p| p.id == "prior"));
+        assert!(rt.find("share-summary").is_some());
+        press(&mut rt, Key::Escape);
+        press(&mut rt, Key::Escape);
+
+        // Contextual menu Edit Collection… targets the right-clicked checkpoint even when unselected,
+        // focuses the collection input, and Escape cancels cleanly back to Timeline.
+        click(&mut rt, "new");
+        assert_eq!(rt.state.history().selected.unwrap().id, "new");
+        open_context_menu(&mut rt, "prior");
+        rt.resolve_popup(Some("collection")).unwrap();
+        rt.frame(0.1);
+        assert!(rt.state.journey.as_ref().is_some_and(|p| p.id == "prior"));
+        assert!(rt.find("collection-name").is_some());
+        assert!(format!("{:?}", rt.accessibility_tree()).contains("Organize from Floor 9"));
+        assert!(rt.overflow_warnings().is_empty());
+        press(&mut rt, Key::Text("Split branch".into()));
+        press(&mut rt, Key::Escape);
+        assert!(rt.state.journey.as_ref().is_some_and(|p| p.id == "prior"));
+        assert!(rt.find("collection-name").is_none());
+        assert!(rx.try_recv().is_err());
+
+        // Cancel button in the inline collection editor also returns to Timeline without saving.
+        open_context_menu(&mut rt, "prior");
+        let popup = rt.popup_menu().expect("checkpoint context menu");
+        let edit_collection = popup
+            .find("collection")
+            .expect("Edit Collection… menu item");
+        assert_eq!(edit_collection.title(), "Edit Collection…");
+        assert_eq!(edit_collection.access_key_char(), Some('c'));
+        assert!(edit_collection.is_enabled());
+        rt.resolve_popup(Some("collection")).unwrap();
+        rt.frame(0.1);
+        click(&mut rt, "close-organizer");
+        assert!(rt.state.journey.as_ref().is_some_and(|p| p.id == "prior"));
+        assert!(rt.find("collection-name").is_none());
+        assert!(rx.try_recv().is_err());
+        press(&mut rt, Key::Escape);
+        assert!(rt.state.journey.is_none());
+
+        // Keyboard context-menu access (Shift+F10 on a focused checkpoint row) opens Edit Collection….
+        click(&mut rt, "new");
+        press(&mut rt, Key::Down);
+        assert_eq!(rt.state.selected, "prior");
+        rt.key(KeyEvent {
+            key: Key::Function(10),
+            mods: rune::Mods::SHIFT,
+        });
+        rt.frame(0.1);
+        assert!(
+            rt.popup_menu()
+                .and_then(|menu| menu.find("collection"))
+                .is_some()
+        );
+        rt.resolve_popup(Some("collection")).unwrap();
+        rt.frame(0.1);
+        assert!(rt.state.journey.as_ref().is_some_and(|p| p.id == "prior"));
+        assert!(rt.find("collection-name").is_some());
+        press(&mut rt, Key::Escape);
+        press(&mut rt, Key::Escape);
+        assert!(rt.state.journey.is_none());
+
+        // Archived checkpoints also work for File -> Export…, File -> Open Run History…, and Edit Collection….
+        let root = std::env::temp_dir().join(format!(
+            "campfire-relocated-archived-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let mut store = crate::Store::open(root.clone(), None).unwrap();
+        store.book = rt.state.book.clone();
+        store
+            .edit(&["other".into()], None, Some(true), false)
+            .unwrap();
+        rt.state.set_book(store.book.clone());
+        click(&mut rt, "bin");
+        assert!(rt.state.cleared);
+        assert_eq!(rt.state.history().selected.unwrap().id, "other");
+        invoke_file_menu(&mut rt, "export-run");
+        assert!(rt.state.journey.as_ref().is_some_and(|p| p.id == "other"));
+        assert!(rt.find("share-summary").is_some());
+        press(&mut rt, Key::Escape);
+        press(&mut rt, Key::Escape);
+        open_context_menu(&mut rt, "other");
+        rt.resolve_popup(Some("collection")).unwrap();
+        rt.frame(0.1);
+        assert!(rt.state.journey.as_ref().is_some_and(|p| p.id == "other"));
+        assert!(rt.find("collection-name").is_some());
+        press(&mut rt, Key::Escape);
+        press(&mut rt, Key::Escape);
+
+        // Empty Archive tab (no checkpoints) shows a visible toast on menu invocation.
+        store
+            .edit(&["other".into()], None, Some(false), false)
+            .unwrap();
+        rt.state.set_book(store.book.clone());
+        drop(store);
+        std::fs::remove_dir_all(root).unwrap();
+        rt.frame(0.1);
+        assert!(rt.state.history().selected.is_none());
+        invoke_file_menu(&mut rt, "open-run-history");
+        assert!(rt.file_dialog().is_none());
+        assert!(rt.find("toast").is_some());
+        click(&mut rt, "dismiss-error");
     }
     #[test]
     fn ribbon_hover_and_keyboard_toggle() {
@@ -1644,13 +2160,14 @@ mod tests {
         assert!(rt.find("visit-prior").is_some());
         assert!(rt.find("visit-other").is_none());
         assert!(rt.overflow_warnings().is_empty());
-        click(&mut rt, "organize");
-        click(&mut rt, "collection-name");
+        open_context_menu(&mut rt, "new");
+        rt.resolve_popup(Some("collection")).unwrap();
+        rt.frame(0.1);
         press(&mut rt, Key::Text("Second try".into()));
         click(&mut rt, "assign-newer");
         assert!(matches!(rx.try_recv(),Ok(Job::Collect(ids,n)) if ids==["new"] && n=="Second try"));
         rt.state.busy = false;
-        click(&mut rt, "organize");
+        click(&mut rt, "close-organizer");
         click(&mut rt, "visit-prior");
         assert_eq!(rt.state.selected, "prior");
         click(&mut rt, "bookmark");

@@ -16,27 +16,228 @@ pub struct Page {
     sharing: bool,
 }
 
+impl Page {
+    fn new(s: &State, p: &Point) -> Self {
+        let mut name = TextEdit::new(s.book.collection(p));
+        name.set_max_len(Some(40));
+        Self {
+            id: p.id.clone(),
+            record: None,
+            active: crate::record::Record::active(p),
+            finished: crate::records::matching(&s.records, &s.book, p),
+            alternate: crate::records::alternate(&s.book, p),
+            show_metrics: false,
+            name,
+            editing: false,
+            sharing: false,
+        }
+    }
+
+    pub fn open_record(&mut self, record: crate::record::Record) {
+        self.record = Some(record);
+        self.editing = false;
+        self.sharing = false;
+    }
+
+    pub fn close_subpanel(&mut self) -> bool {
+        if self.record.is_some() || self.editing || self.sharing {
+            self.record = None;
+            self.editing = false;
+            self.sharing = false;
+            true
+        } else {
+            false
+        }
+    }
+}
+
+fn run_directory(
+    game: Option<&std::path::Path>,
+    checkpoint_name: &str,
+) -> Option<std::path::PathBuf> {
+    let runs = game?.join("runs");
+    if !std::fs::symlink_metadata(&runs)
+        .ok()
+        .is_some_and(|m| m.is_dir())
+    {
+        return None;
+    }
+    if let Some(stem) = checkpoint_name.strip_suffix(".autosave")
+        && crate::Hero::parse(checkpoint_name).is_some()
+    {
+        let profile = runs.join(stem);
+        if std::fs::symlink_metadata(&profile)
+            .ok()
+            .is_some_and(|m| m.is_dir())
+        {
+            return Some(profile);
+        }
+    }
+    Some(runs)
+}
+
+fn target_id(s: &State) -> Option<String> {
+    if let Some(page) = &s.journey {
+        return s
+            .book
+            .points
+            .iter()
+            .any(|p| p.id == page.id)
+            .then(|| page.id.clone());
+    }
+    if let Some(baseline) = &s.baseline {
+        let active = s.active_id();
+        if !active.is_empty() && s.book.points.iter().any(|p| p.id == active) {
+            return Some(active.to_owned());
+        }
+        return s
+            .book
+            .points
+            .iter()
+            .any(|p| p.id == *baseline)
+            .then(|| baseline.clone());
+    }
+    s.history().selected.map(|p| p.id.clone())
+}
+
+fn ensure_timeline(s: &mut State, id: &str) -> bool {
+    if s.journey.as_ref().is_some_and(|page| page.id == id) {
+        s.clear_preview();
+        return s.book.points.iter().any(|p| p.id == id);
+    }
+    let Some(p) = s.book.points.iter().find(|p| p.id == id) else {
+        return false;
+    };
+    let page = Page::new(s, p);
+    s.end_comparison();
+    s.select(id);
+    s.journey = Some(page);
+    true
+}
+
+pub fn open_run_history(s: &mut State, tx: &mut rune::Tx) {
+    if s.is_modal_blocked() || s.busy {
+        return;
+    }
+    if s.tx.is_none() {
+        crate::toast::show(
+            s,
+            tx,
+            Err(anyhow::anyhow!(
+                "Archive unavailable. Restart Campfire and try again."
+            )),
+            vec![],
+        );
+        return;
+    }
+    let Some(id) = target_id(s) else {
+        crate::toast::show(
+            s,
+            tx,
+            Err(anyhow::anyhow!(
+                "Select a checkpoint before opening a run history."
+            )),
+            vec![],
+        );
+        return;
+    };
+    if !ensure_timeline(s, &id) {
+        return;
+    }
+    tx.blur();
+    let directory = s
+        .book
+        .points
+        .iter()
+        .find(|p| p.id == id)
+        .and_then(|p| run_directory(s.game_dir.as_deref(), &p.name));
+    let prompt = "Choose a Slay the Spire .run file for this checkpoint";
+    tx.open_file(
+        rune::FileDialogOptions {
+            title: "Open .run history".into(),
+            directory,
+            add_to_recent: false,
+            ..Default::default()
+        }
+        .message(prompt)
+        .filter("Run history", &["run"]),
+        move |s: &mut State, answer, tx| match answer {
+            Ok(Some(path)) => {
+                if !s.try_send(Job::Record(id.clone(), path)) {
+                    crate::toast::show(
+                        s,
+                        tx,
+                        Err(anyhow::anyhow!(
+                            "Could not load run history right now. Try again."
+                        )),
+                        vec![],
+                    );
+                }
+            }
+            Ok(None) => (),
+            Err(e) => crate::toast::show(
+                s,
+                tx,
+                Err(anyhow::anyhow!("Could not open file picker: {e}")),
+                vec![],
+            ),
+        },
+    );
+}
+
+pub fn open_export(s: &mut State, tx: &mut rune::Tx) {
+    if s.is_modal_blocked() || s.busy {
+        return;
+    }
+    let Some(id) = target_id(s) else {
+        crate::toast::show(
+            s,
+            tx,
+            Err(anyhow::anyhow!("Select a checkpoint before exporting.")),
+            vec![],
+        );
+        return;
+    };
+    if !ensure_timeline(s, &id) {
+        return;
+    }
+    tx.blur();
+    if let Some(page) = &mut s.journey {
+        page.record = None;
+        page.editing = false;
+        page.sharing = true;
+    }
+}
+
+pub fn open_collection_editor(s: &mut State, id: &str, tx: &mut rune::Tx) {
+    if s.is_modal_blocked() || s.busy {
+        return;
+    }
+    let Some(p) = s.book.points.iter().find(|p| p.id == id) else {
+        return;
+    };
+    let collection = s.book.collection(p).to_owned();
+    if !ensure_timeline(s, id) {
+        return;
+    }
+    if let Some(page) = &mut s.journey {
+        let mut name = TextEdit::new(&collection);
+        name.set_max_len(Some(40));
+        page.name = name;
+        page.record = None;
+        page.sharing = false;
+        page.editing = true;
+    }
+    tx.focus("collection-name", false);
+}
+
 pub fn action(t: &Style, p: &Point) -> El {
     let id = p.id.clone();
     t.button("open-run", "Timeline", Button::Secondary, move |s| {
         if let Some(p) = s.book.points.iter().find(|p| p.id == id) {
-            let mut name = TextEdit::new(s.book.collection(p));
-            name.set_max_len(Some(40));
-            let active = crate::record::Record::active(p);
-            let finished = crate::records::matching(&s.records, &s.book, p);
-            let alternate = crate::records::alternate(&s.book, p);
+            let page = Page::new(s, p);
             s.select(&id);
-            s.journey = Some(Page {
-                id: id.clone(),
-                record: None,
-                active,
-                finished,
-                alternate,
-                show_metrics: false,
-                name,
-                editing: false,
-                sharing: false,
-            });
+            s.journey = Some(page);
         }
     })
 }
@@ -119,6 +320,40 @@ mod tests {
             Some("Returned from floor 4")
         );
     }
+
+    #[test]
+    fn run_directory_prefers_profile_folder_and_skips_symlinks() {
+        let root = std::env::temp_dir().join(format!("campfire-rundir-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("runs/1_THE_SILENT")).unwrap();
+
+        assert_eq!(
+            run_directory(Some(&root), "1_THE_SILENT.autosave"),
+            Some(root.join("runs/1_THE_SILENT"))
+        );
+        assert_eq!(
+            run_directory(Some(&root), "IRONCLAD.autosave"),
+            Some(root.join("runs"))
+        );
+        assert_eq!(
+            run_directory(Some(&root), "../etc.autosave"),
+            Some(root.join("runs"))
+        );
+        assert_eq!(run_directory(None, "IRONCLAD.autosave"), None);
+
+        #[cfg(unix)]
+        {
+            let target = root.join("outside");
+            std::fs::create_dir_all(&target).unwrap();
+            std::os::unix::fs::symlink(&target, root.join("runs/DEFECT")).unwrap();
+            assert_eq!(
+                run_directory(Some(&root), "DEFECT.autosave"),
+                Some(root.join("runs"))
+            );
+        }
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }
 
 fn destination(t: &Style, points: &[&Point], format: campfire_core::share::Format) -> El {
@@ -141,20 +376,43 @@ fn destination(t: &Style, points: &[&Point], format: campfire_core::share::Forma
             if s.busy {
                 return;
             }
+            if s.tx.is_none() {
+                crate::toast::show(
+                    s,
+                    tx,
+                    Err(anyhow::anyhow!(
+                        "Archive unavailable. Restart Campfire and try again."
+                    )),
+                    vec![],
+                );
+                return;
+            }
             let ids = ids.clone();
             tx.open_folder(
                 rune::FileDialogOptions {
                     title: prompt.into(),
                     add_to_recent: false,
                     ..Default::default()
-                },
+                }
+                .message(prompt),
                 move |s: &mut State, result, tx| match result {
-                    Ok(Some(parent)) => s.send(Job::Export(parent, ids.clone(), format)),
+                    Ok(Some(parent)) => {
+                        if !s.try_send(Job::Export(parent, ids.clone(), format)) {
+                            crate::toast::show(
+                                s,
+                                tx,
+                                Err(anyhow::anyhow!(
+                                    "Could not start export right now. Try again."
+                                )),
+                                vec![],
+                            );
+                        }
+                    }
                     Ok(None) => (),
                     Err(e) => crate::toast::show(
                         s,
                         tx,
-                        Err(anyhow::anyhow!("Folder picker: {e:?}")),
+                        Err(anyhow::anyhow!("Folder picker: {e}")),
                         vec![],
                     ),
                 },
@@ -187,69 +445,6 @@ pub fn view(s: &State, t: &Style, page: &Page, width: f32) -> El {
         .child(t.sub(settings).w_full().wrap())
         .child(line(insights(&points),14.,600.,t.gold).w_full().wrap())
         .child(t.sub("Observed in capture order, including Archived. A run can start earlier or end later.").w_full().wrap());
-    let open = t
-        .button_face("open-record", "Open .run…", Button::Quiet)
-        .on_press(|s: &mut State, tx: &mut rune::Tx| {
-            let Some(page) = &s.journey else { return };
-            let id = page.id.clone();
-            tx.open_file(
-                rune::FileDialogOptions::new()
-                    .filter("Run history", &["run"])
-                    .add_to_recent(false),
-                move |s: &mut State, answer, tx| match answer {
-                    Ok(Some(path)) => s.send(Job::Record(id.clone(), path)),
-                    Ok(None) => (),
-                    Err(e) => crate::toast::show(
-                        s,
-                        tx,
-                        Err(anyhow::anyhow!("Could not open file picker: {e:?}")),
-                        vec![],
-                    ),
-                },
-            );
-        });
-    let mut tools = row().w_full().gap(6.).flex_wrap().child(open);
-    if page.record.is_some() {
-        tools = tools.child(
-            t.button("close-record", "Close record", Button::Secondary, |s| {
-                if let Some(page) = &mut s.journey {
-                    page.record = None
-                }
-            }),
-        );
-    } else {
-        tools = tools.child(t.button(
-            "organize",
-            if page.editing {
-                "Close organizer"
-            } else {
-                "Organize…"
-            },
-            Button::Secondary,
-            |s| {
-                if let Some(page) = &mut s.journey {
-                    page.editing = !page.editing;
-                    page.sharing = false;
-                }
-            },
-        ));
-        tools = tools.child(t.button(
-            "share-run",
-            if page.sharing {
-                "Close summary"
-            } else {
-                "Share & export"
-            },
-            Button::Secondary,
-            |s| {
-                if let Some(page) = &mut s.journey {
-                    page.sharing = !page.sharing;
-                    page.editing = false;
-                }
-            },
-        ));
-    }
-    body = body.child(tools);
     if let Some(at) = page.alternate
         && page.record.is_none()
         && !page.sharing
@@ -264,13 +459,39 @@ pub fn view(s: &State, t: &Style, page: &Page, width: f32) -> El {
         );
     }
     if let Some(record) = &page.record {
-        body = body.child(record.view(s, t)).child(t.divider());
+        body = body
+            .child(row().w_full().gap(6.).flex_wrap().child(t.button(
+                "close-record",
+                "Back to Timeline",
+                Button::Secondary,
+                |s| {
+                    if let Some(page) = &mut s.journey {
+                        page.record = None;
+                    }
+                },
+            )))
+            .child(record.view(s, t))
+            .child(t.divider());
     } else if page.sharing {
         use campfire_core::share::{Format, summary};
         let privacy=t.sub("The text and CSV exclude seeds, profiles, dates, notes, collection names and raw IDs.").w_full().wrap();
         let private=line("Private archive · Includes actual game saves, seeds, notes and labels. Keep it private.",14.,600.,t.gold).w_full().wrap();
+        let header = row()
+            .w_full()
+            .center_y()
+            .gap(8.)
+            .flex_wrap()
+            .child(line("Export", 15., 650., t.ink).grow(1.))
+            .child(
+                t.button("close-export", "Back to Timeline", Button::Secondary, |s| {
+                    if let Some(page) = &mut s.journey {
+                        page.sharing = false;
+                    }
+                }),
+            );
         body = body
             .child(t.divider())
+            .child(header)
             .child(privacy)
             .child(destination(t, &points, Format::Summary))
             .child(
@@ -330,12 +551,32 @@ pub fn view(s: &State, t: &Style, page: &Page, width: f32) -> El {
         ] {
             let ids: Vec<_> = targets.iter().map(|p| p.id.clone()).collect();
             let caption = format!("{label} ({})", ids.len());
-            controls = controls.child(t.button(key, &caption, Button::Secondary, move |s| {
-                if let Some(page) = &s.journey {
-                    s.send(Job::Collect(ids.clone(), page.name.text.clone()));
-                }
-            }));
+            controls = controls.child(t.button_face(key, &caption, Button::Secondary).on_press(
+                move |s: &mut State, tx: &mut rune::Tx| {
+                    if s.busy {
+                        return;
+                    }
+                    let Some(name) = s.journey.as_ref().map(|page| page.name.text.clone()) else {
+                        return;
+                    };
+                    if !s.try_send(Job::Collect(ids.clone(), name)) {
+                        crate::toast::show(
+                            s,
+                            tx,
+                            Err(anyhow::anyhow!(
+                                "Archive unavailable. Restart Campfire and try again."
+                            )),
+                            vec![],
+                        );
+                    }
+                },
+            ));
         }
+        controls = controls.child(t.button("close-organizer", "Cancel", Button::Quiet, |s| {
+            if let Some(page) = &mut s.journey {
+                page.editing = false;
+            }
+        }));
         let input = text_input(&page.name, type_::BODY)
             .key("collection-name")
             .label("Run collection")
@@ -346,6 +587,12 @@ pub fn view(s: &State, t: &Style, page: &Page, width: f32) -> El {
             .px(8.)
             .radius(6.)
             .fill(t.field)
+            .on_escape(|s: &mut State, tx: &mut rune::Tx| {
+                if let Some(page) = &mut s.journey {
+                    page.editing = false;
+                }
+                tx.blur();
+            })
             .on_edit_opt(|s: &mut State| s.journey.as_mut().map(|page| &mut page.name));
         body=body.child(t.divider())
         .child(line(format!("Organize from {}",floor(anchor)),15.,650.,t.ink).w_full().wrap())

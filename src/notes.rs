@@ -5,13 +5,19 @@ pub fn with_menu(item: El, id: String, empty: bool, can_compare: bool) -> El {
     item.on_secondary_press(move |s: &mut State, press: PointerPress, tx: &mut Tx| {
         s.clear_preview();
         let title = if empty { "Add note…" } else { "Edit note…" };
-        let mut menu = PopupMenu::new().item(PopupItem::new("note", title));
-        menu = menu.item(PopupItem::new("pin", "Compare from here"));
+        let mut menu = PopupMenu::new()
+            .item(PopupItem::new("note", title).access_key('n'))
+            .item(
+                PopupItem::new("collection", "Edit Collection…")
+                    .access_key('c')
+                    .enabled(!s.busy && !s.is_modal_blocked()),
+            )
+            .separator()
+            .item(PopupItem::new("pin", "Compare from here").access_key('f'));
         if can_compare {
-            menu = menu.item(PopupItem::new(
-                "compare",
-                "Compare with previous checkpoint",
-            ));
+            menu = menu.item(
+                PopupItem::new("compare", "Compare with previous checkpoint").access_key('p'),
+            );
         }
         let id = id.clone();
         tx.popup_menu(
@@ -19,6 +25,7 @@ pub fn with_menu(item: El, id: String, empty: bool, can_compare: bool) -> El {
             press,
             move |s: &mut State, picked, tx: &mut Tx| match picked {
                 Some("note") => begin(s, &id, tx),
+                Some("collection") => crate::journey::open_collection_editor(s, &id, tx),
                 Some("pin") => s.start_comparison(&id),
                 Some("compare") => {
                     if let Some(from) = s.previous(&id).map(|p| p.id.clone()) {
