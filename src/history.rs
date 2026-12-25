@@ -74,6 +74,7 @@ impl State {
                     }),
                     None if q == "is:bookmark" => self.book.tag(p).bookmarked,
                     None if q == "is:practice" => self.book.tag(p).practice,
+                    None if q == "is:replay" => !self.book.attempts(p).is_empty(),
                     None => {
                         q.is_empty()
                             || run.4.to_lowercase().contains(&q)
@@ -196,6 +197,8 @@ pub fn key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
         _ if s.plan.is_some() => return false,
         Key::Escape if s.health.is_some() => s.health = None,
         _ if s.health.is_some() => return false,
+        Key::Escape if s.replay.is_some() => s.replay = None,
+        _ if s.replay.is_some() => return false,
         Key::Escape if s.journey.is_some() => s.journey = None,
         _ if s.journey.is_some() => return false,
         Key::Escape if s.pending.is_some() => s.pending = None,
@@ -487,6 +490,50 @@ mod tests {
         }
         rt.state.query = rune::TextEdit::new("gained:Anchor");
         assert_eq!(rt.state.history().count, 0);
+    }
+    #[test]
+    fn replay_links_and_comparisons_use_only_selected_endpoints() {
+        let mut rt = sized_fixture((840., 560.), true);
+        let root = std::env::temp_dir().join(format!("campfire-replays-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let labels = json!({"prior":{"cleared":false,"label":"","practice":true,"attempts":[
+            {"started":"2026-01-01 10:00:00 UTC","visits":["first"]},
+            {"started":"2026-01-01 11:00:00 UTC","visits":["new"]}
+        ]}});
+        std::fs::write(
+            root.join("labels.json"),
+            serde_json::to_vec(&labels).unwrap(),
+        )
+        .unwrap();
+        let mut store = crate::Store::open(root.clone(), None).unwrap();
+        store.book.points = rt.state.book.points.clone();
+        let mut first = store.book.points[0].clone();
+        first.id = "first".into();
+        first.state["floor_num"] = json!(12);
+        store.book.points.insert(1, first);
+        rt.state.book = store.book.clone();
+        drop(store);
+        std::fs::remove_dir_all(root).unwrap();
+        for q in ["is:replay", "is:practice"] {
+            rt.state.query = rune::TextEdit::new(q);
+            assert_eq!(rt.state.history().selected.unwrap().id, "prior");
+        }
+        rt.state.query.clear();
+        let (tx, rx) = std::sync::mpsc::channel();
+        rt.state.tx = Some(tx);
+        rt.frame(0.);
+        click(&mut rt, "replays");
+        assert!(rt.overflow_warnings().is_empty());
+        click(&mut rt, "link-prior-1");
+        assert!(
+            matches!(rx.try_recv(),Ok(Job::Link(root,1,id,false)) if root=="prior" && id=="new")
+        );
+        rt.state.busy = false;
+        click(&mut rt, "previous-prior-1");
+        assert!(rt.find("compare-replay").is_some());
+        assert!(rt.find("range-plot").is_none());
+        assert_eq!(rt.state.baseline.as_deref(), Some("first"));
+        assert_eq!(rt.state.selected, "new");
     }
     #[test]
     fn health_browser_is_read_only_until_review() {

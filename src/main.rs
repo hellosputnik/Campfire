@@ -11,6 +11,7 @@ mod names;
 mod notes;
 mod preview;
 mod record;
+mod replay;
 mod restore;
 mod toast;
 #[cfg(test)]
@@ -28,6 +29,7 @@ use std::{
 };
 #[derive(Clone)]
 enum Job {
+    Link(String, usize, String, bool),
     Health,
     Record(String, PathBuf),
     Collect(Vec<String>, String),
@@ -50,6 +52,15 @@ struct Reply {
 impl Job {
     fn apply(self, s: &mut Store, reply: &mut Reply) -> anyhow::Result<String> {
         Ok(match self {
+            Self::Link(root, index, visit, link) => {
+                s.link_visit(&root, index, &visit, link)?;
+                if link {
+                    "Linked to replay"
+                } else {
+                    "Removed from replay"
+                }
+                .into()
+            }
             Self::Health => {
                 let mut warnings = s.warnings.clone();
                 let copies = s.copies(&mut warnings).unwrap_or_else(|e| {
@@ -156,6 +167,8 @@ fn checkpoint_count(n: usize) -> String {
 }
 
 struct State {
+    replay: Option<String>,
+    comparing_attempts: bool,
     health: Option<restore::Health>,
     plan: Option<campfire_core::recovery::Plan>,
     journey: Option<journey::Page>,
@@ -191,6 +204,8 @@ struct State {
 impl Default for State {
     fn default() -> Self {
         Self {
+            replay: None,
+            comparing_attempts: false,
             health: None,
             plan: None,
             journey: None,
@@ -240,6 +255,7 @@ impl State {
         }
     }
     fn select(&mut self, id: &str) {
+        self.replay = None;
         self.health = None;
         self.plan = None;
         self.journey = None;
@@ -697,7 +713,12 @@ impl Style {
                     })
                     .child(list),
             );
-        if s.baseline.is_some() || s.journey.is_some() || s.plan.is_some() || s.health.is_some() {
+        if s.baseline.is_some()
+            || s.journey.is_some()
+            || s.plan.is_some()
+            || s.health.is_some()
+            || s.replay.is_some()
+        {
             return left;
         }
         let ids: Vec<_> = visible
@@ -728,7 +749,7 @@ impl Style {
                     format!("Delete {count}"),
                     Button::Danger,
                     format!(
-                        "This permanently deletes {count}{note_text} from the expanded results in Archived. You can’t undo this. Your game saves and recovery backups won’t change."
+                        "This permanently deletes {count}{note_text} from the expanded results in Archived, including replay histories rooted here and links to these checkpoints. You can’t undo this. Game saves and recovery backups won’t change."
                     ),
                 )
             } else {
@@ -1072,6 +1093,14 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             s.health = None
         }));
         restore::browser(s, &t, health)
+    } else if let Some(id) = &s.replay {
+        footer = footer.child(t.button(
+            "close-replay",
+            "Back to checkpoint",
+            Button::Secondary,
+            |s| s.replay = None,
+        ));
+        replay::view(s, &t, id)
     } else if let Some(page) = &s.journey {
         footer = footer.child(t.button(
             "close-run",

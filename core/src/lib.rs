@@ -66,6 +66,13 @@ pub struct Point {
     pub state: Value,
 }
 impl Point {
+    pub fn same_settings(&self, other: &Self) -> bool {
+        self.name == other.name
+            && ["seed", "ascension_level", "daily_date"].iter().all(|key| {
+                self.state[*key].as_i64().unwrap_or_default()
+                    == other.state[*key].as_i64().unwrap_or_default()
+            })
+    }
     pub fn verify(&self, b: &[u8]) -> Result<()> {
         ensure!(
             valid(&self.name)
@@ -163,6 +170,11 @@ impl Point {
             .collect()
     }
 }
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Attempt {
+    pub started: String,
+    pub visits: Vec<String>,
+}
 #[derive(Default, Clone, Serialize, Deserialize)]
 pub struct Tag {
     pub label: String,
@@ -173,6 +185,8 @@ pub struct Tag {
     pub bookmarked: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub practice: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    attempts: Vec<Attempt>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     deleted: bool,
 }
@@ -182,6 +196,9 @@ pub struct Book {
     tags: BTreeMap<String, Tag>,
 }
 impl Book {
+    pub fn attempts(&self, point: &Point) -> &[Attempt] {
+        self.tags.get(&point.id).map_or(&[], |tag| &tag.attempts)
+    }
     pub fn collection(&self, p: &Point) -> &str {
         self.tags.get(&p.id).map_or("", |t| &t.collection)
     }
@@ -432,6 +449,32 @@ impl Store {
         self.save_tags(tags)?;
         Ok(n)
     }
+    pub fn link_visit(&mut self, root: &str, index: usize, visit: &str, link: bool) -> Result<()> {
+        let find = |id: &str| {
+            self.book
+                .points
+                .iter()
+                .find(|p| p.id == id)
+                .context("Unknown checkpoint")
+        };
+        let (start, end) = (find(root)?, find(visit)?);
+        ensure!(
+            root != visit && start.same_settings(end),
+            "Choose another capture with matching run settings"
+        );
+        let mut tags = self.book.tags.clone();
+        let attempt = tags
+            .get_mut(root)
+            .and_then(|t| t.attempts.get_mut(index))
+            .context("Unknown replay")?;
+        if link {
+            ensure!(!attempt.visits.iter().any(|v| v == visit), "Already linked");
+            attempt.visits.push(visit.into());
+        } else {
+            attempt.visits.retain(|v| v != visit);
+        }
+        self.save_tags(tags)
+    }
     pub fn practice(&mut self, id: &str, enabled: bool) -> Result<()> {
         ensure!(
             self.book.points.iter().any(|p| p.id == id),
@@ -516,6 +559,11 @@ impl Store {
                     ..Tag::default()
                 },
             );
+        }
+        for tag in tags.values_mut() {
+            for attempt in &mut tag.attempts {
+                attempt.visits.retain(|id| !targets.contains(id.as_str()));
+            }
         }
         // Commit the whole selection before removing either half of a file pair.
         self.save_tags(tags)?;
@@ -655,7 +703,7 @@ impl Store {
         }
         Ok(n)
     }
-    pub fn restore(&self, id: &str) -> Result<()> {
+    pub fn restore(&mut self, id: &str) -> Result<()> {
         let plan = self.preview(recovery::Source::Checkpoint(id.into()))?;
         self.confirm(&plan)
     }
@@ -1012,7 +1060,7 @@ mod tests {
             fs::read(undo.join(format!("{name}.backUp")))?,
             b"old backup"
         );
-        let store = Store::open(t.0.clone(), None)?;
+        let mut store = Store::open(t.0.clone(), None)?;
         assert!(store.warnings[0].contains(PENDING));
         assert!(
             store

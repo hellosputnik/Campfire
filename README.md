@@ -45,6 +45,14 @@ The numbered route follows `path_per_floor` (`?` is a mystery room and `—` mar
 
 Click **Practice** on a checkpoint to keep it handy for another attempt. **File → Show Practice** shows marked checkpoints in History. Search `is:practice` in either tab to find them there. Click **In practice** to unmark one. Practice marks are independent of bookmarks, survive restarts, and protect against bulk archiving. Marking a checkpoint never loads it.
 
+### Replay Attempts
+
+Each successful checkpoint load creates a replay starting at that checkpoint. Search `is:replay` for starting points. Earlier loads and recovery copies have no automatic replay history. A load records the start only; it cannot prove whether you continued playing.
+
+Select a capture from the attempt, open **Replays**, and choose **Link selected** under its starting point and load time. Add visits in play order. **Unlink selected** removes a link without changing the checkpoint. Only matching character, profile, seed, ascension and daily date are eligible, including archived captures and other collections. You can link a repeated capture to multiple attempts.
+
+**Compare to start** compares the last linked capture with the loaded checkpoint. **Compare attempts** compares the last linked captures of two consecutive attempts at the same start. These are observed outcomes, with no assumed intermediate route or victory. Deleting a starting checkpoint removes its replay history. Deleting a visit removes its links.
+
 | Action | macOS | Windows |
 | --- | --- | --- |
 | Search | ⌘F | Ctrl+F |

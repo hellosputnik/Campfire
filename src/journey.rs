@@ -15,6 +15,7 @@ pub fn actions(s: &State, t: &Style, p: &Point) -> El {
     let id = p.id.clone();
     let bookmark = id.clone();
     let practice = id.clone();
+    let replay = id.clone();
     let training = s.book.tag(p).practice;
     let marked = s.book.tag(p).bookmarked;
     row()
@@ -36,6 +37,10 @@ pub fn actions(s: &State, t: &Style, p: &Point) -> El {
                 }
             }),
         )
+        .child(t.button("replays", "Replays", Button::Secondary, move |s| {
+            s.select(&replay);
+            s.replay = Some(replay.clone());
+        }))
         .child(t.button(
             "practice",
             if training { "In practice" } else { "Practice" },

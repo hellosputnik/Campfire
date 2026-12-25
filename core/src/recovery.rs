@@ -211,8 +211,23 @@ impl Store {
             current,
         })
     }
-    pub fn confirm(&self, plan: &Plan) -> Result<()> {
-        self.confirm_with(plan, closed)
+    pub fn confirm(&mut self, plan: &Plan) -> Result<()> {
+        self.load_and_record(plan, closed)
+    }
+    fn load_and_record(&mut self, plan: &Plan, check: impl Fn() -> Result<()>) -> Result<()> {
+        self.confirm_with(plan, check)?;
+        // A successful load is evidence of the starting point only. The player
+        // explicitly links visits; timestamps and repeated seeds cannot prove them.
+        if let Source::Checkpoint(id) = &plan.source {
+            let mut tags = self.book.tags.clone();
+            tags.entry(id.clone()).or_default().attempts.push(Attempt {
+                started: now(),
+                visits: vec![],
+            });
+            self.save_tags(tags)
+                .context("Saves loaded successfully, but the replay could not be recorded")?;
+        }
+        Ok(())
     }
     fn confirm_with(&self, plan: &Plan, check: impl Fn() -> Result<()>) -> Result<()> {
         self.writable()?;
@@ -237,6 +252,46 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn record_only_successful_loads_and_explicit_visits() -> Result<()> {
+        let temp = crate::tests::temp();
+        let root = &temp.0;
+        fs::create_dir(root.join("saves"))?;
+        let mut store = Store::open(root.clone(), root.clone())?;
+        let point = |b: &[u8]| Point {
+            name: "WATCHER.autosave".into(),
+            id: format!("WATCHER.autosave-{}", hash(b)),
+            date: 1.,
+            digest: hash(b),
+            state: serde_json::json!({"seed":3,"floor_num":8,"cards":[]}),
+        };
+        let a = point(b"root");
+        let b = point(b"visit");
+        store.persist(&a, b"root")?;
+        store.persist(&b, b"visit")?;
+        store.book.points.extend([a.clone(), b.clone()]);
+        let plan = store.preview_with(Source::Checkpoint(a.id.clone()), |_| Ok(a.state.clone()))?;
+        assert!(
+            store
+                .load_and_record(&plan, || bail!("Game running"))
+                .is_err()
+        );
+        assert!(store.book.attempts(&a).is_empty());
+        store.load_and_record(&plan, || Ok(()))?;
+        assert!(store.book.attempts(&a)[0].visits.is_empty());
+        store.book.points[1].state["seed"] = Value::from(4);
+        assert!(store.link_visit(&a.id, 0, &b.id, true).is_err());
+        store.book.points[1] = b.clone();
+        store.link_visit(&a.id, 0, &b.id, true)?;
+        assert!(store.link_visit(&a.id, 0, &b.id, true).is_err());
+        drop(store);
+        let mut store = Store::open(root.clone(), None)?;
+        assert_eq!(store.book.attempts(&a)[0].visits, [b.id.clone()]);
+        store.edit(std::slice::from_ref(&b.id), None, Some(true), false)?;
+        store.delete_archived(&[b.id])?;
+        assert!(store.book.attempts(&a)[0].visits.is_empty());
+        Ok(())
+    }
     #[test]
     fn preview_rechecks_both_targets_and_recovers_verified_copy() -> Result<()> {
         let temp = crate::tests::temp();

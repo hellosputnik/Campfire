@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 impl State {
     pub fn start_comparison(&mut self, id: &str) {
+        self.comparing_attempts = false;
         self.select(id);
         self.compare_from = false;
         self.compare_gold = false;
@@ -11,6 +12,7 @@ impl State {
         self.baseline = Some(id.into());
     }
     pub fn choose_endpoint(&mut self, id: &str) {
+        self.comparing_attempts = false;
         if let Some(from) = &self.baseline {
             if self.compare_from {
                 if *from == self.selected {
@@ -30,6 +32,7 @@ impl State {
         self.select(id);
     }
     pub fn end_comparison(&mut self) {
+        self.comparing_attempts = false;
         if self.baseline.take().is_some() {
             self.hover = None;
             self.focus_preview = None;
@@ -482,11 +485,19 @@ pub fn view(s: &State, t: &Style, from: &Point, to: Option<&Point>, width: f32) 
     let mut header = row().w_full().gap(20.).child(endpoint(s, t, from, "From"));
     let mut body = col().w_full().padding(22.).gap(15.);
     if let Some(to) = to {
-        let points = crate::graph::series(s, from, to);
+        let points = if s.comparing_attempts {
+            vec![]
+        } else {
+            crate::graph::series(s, from, to)
+        };
         if points.is_empty() {
             header = header.child(endpoint(s, t, to, "To"));
             body = body
-                .child(line("Different runs", 20., 700., t.ink).key("different-runs"))
+                .child(if s.comparing_attempts {
+                    line("Replay comparison", 20., 700., t.ink).key("compare-replay")
+                } else {
+                    line("Different runs", 20., 700., t.ink).key("different-runs")
+                })
                 .child(header);
         } else {
             body = body.child(crate::graph::graph(s, t, &points, width - 44.));
